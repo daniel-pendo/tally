@@ -9,9 +9,18 @@ export interface PendoAgent {
   track(name: string, props?: Record<string, unknown>): void;
   trackAgent(type: string, props: Record<string, unknown>, eventProps?: Record<string, unknown>): void;
   pageLoad(): void;
+  isReady(): boolean;
+  getVisitorId(): string;
+  getAccountId(): string;
 }
 
-export function createPendoRouter(agents: PendoAgent[]): PendoSDK {
+// The read-only members are what the usage bot checks; the snippet's agent has
+// the three getters itself, so only the router adds agentCount.
+export type PendoRouter = PendoSDK &
+  Pick<PendoAgent, "isReady" | "getVisitorId" | "getAccountId"> & { agentCount: number };
+
+/** `expected` is how many agents should have started; with fewer the router never reports ready. */
+export function createPendoRouter(agents: PendoAgent[], expected = agents.length): PendoRouter {
   const fanOut = (method: string, call: (agent: PendoAgent) => void) => {
     for (const agent of agents) {
       try {
@@ -22,7 +31,17 @@ export function createPendoRouter(agents: PendoAgent[]): PendoSDK {
     }
   };
 
+  // "" when the agents disagree, so one env holding the wrong id is not hidden.
+  const sharedId = (read: (agent: PendoAgent) => string) => {
+    const ids = new Set(agents.map(read));
+    return ids.size === 1 ? [...ids][0] : "";
+  };
+
   return {
+    agentCount: agents.length,
+    isReady: () => agents.length > 0 && agents.length === expected && agents.every((agent) => agent.isReady()),
+    getVisitorId: () => sharedId((agent) => agent.getVisitorId()),
+    getAccountId: () => sharedId((agent) => agent.getAccountId()),
     // Agents are initialized once, at boot, each with its own key.
     initialize: () => {},
     identify: (o) => fanOut("identify", (agent) => agent.identify(o)),

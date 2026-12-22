@@ -61,6 +61,7 @@ import {
   NEW_VISITOR_SHOW_PASSWORD_RATE,
   NEW_VISITOR_WALK_MAX,
   NEW_VISITOR_WALK_MIN,
+  PENDO_EXPECTED_HOSTS,
   PENDO_READY_TIMEOUT_MS,
   REGION_CURVE,
   REGIONS,
@@ -413,16 +414,22 @@ export type PendoReading =
   | { status: "unchecked" }
   | { status: "not-ready" }
   | { status: "failed"; reason: string }
-  | { status: "ready"; visitor: IdCheck; account: IdCheck };
+  | { status: "ready"; visitor: IdCheck; account: IdCheck; agents: number };
 
 export interface SessionPendo {
   reading: PendoReading;
-  beacons: number;
+  /** Event beacons the session sent, keyed by the hostname they went to. */
+  beaconsByHost: Record<string, number>;
 }
 
 export interface PendoIds {
   visitorId: string;
   accountId: string;
+}
+
+export interface PendoState extends PendoIds {
+  /** How many agents the page reports ready: 1 for the snippet, one per env behind the fan-out router. */
+  agents: number;
 }
 
 export function isPendoBeacon(url: string): boolean {
@@ -438,31 +445,53 @@ export function comparePendoIds(actual: PendoIds, expected: PendoIds | null): { 
 }
 
 export function formatPendoReading(reading: PendoReading): string {
-  if (reading.status === "ready") return `pendo: ready visitor=${reading.visitor} account=${reading.account}`;
+  if (reading.status === "ready") {
+    const agents = reading.agents > 1 ? ` agents=${reading.agents}` : "";
+    return `pendo: ready visitor=${reading.visitor} account=${reading.account}${agents}`;
+  }
   if (reading.status === "not-ready") return `pendo: not ready after ${PENDO_READY_TIMEOUT_MS}ms (data-quality warning)`;
   if (reading.status === "failed") return `pendo: check failed (${reading.reason}) (data-quality warning)`;
   return "pendo: not checked";
 }
 
-export function formatBeaconLine(beacons: number, actions: number): string {
-  if (beacons === 0 && actions > 0) return `pendo: 0 beacons (data-quality warning: ${actions} action(s) ran)`;
-  return `pendo: ${beacons} beacons`;
+function beaconsTo(beaconsByHost: Record<string, number>, expected: string): number {
+  return Object.entries(beaconsByHost).reduce((acc, [host, count]) => (host.includes(expected) ? acc + count : acc), 0);
 }
 
-export function formatPendoBlock(sessions: readonly SessionPendo[]): string[] {
+function totalBeacons(beaconsByHost: Record<string, number>): number {
+  return Object.values(beaconsByHost).reduce((acc, count) => acc + count, 0);
+}
+
+export function missingBeaconHosts(beaconsByHost: Record<string, number>, expected: string[]): string[] {
+  return expected.filter((host) => beaconsTo(beaconsByHost, host) === 0);
+}
+
+export function formatBeaconLine(beaconsByHost: Record<string, number>, actions: number, expected: string[] = PENDO_EXPECTED_HOSTS): string {
+  const total = totalBeacons(beaconsByHost);
+  const quiet = missingBeaconHosts(beaconsByHost, expected);
+  if (actions > 0 && (quiet.length > 0 || total === 0)) {
+    const from = quiet.length > 0 ? ` from ${quiet.join(", ")}` : "";
+    return `pendo: 0 beacons${from} (data-quality warning: ${actions} action(s) ran)`;
+  }
+  return `pendo: ${total} beacons`;
+}
+
+export function formatPendoBlock(sessions: readonly SessionPendo[], expected: string[] = PENDO_EXPECTED_HOSTS): string[] {
   const ready = sessions.filter((s) => s.reading.status === "ready").length;
   const mismatched = sessions.filter((s) => s.reading.status === "ready" && (s.reading.visitor === "mismatch" || s.reading.account === "mismatch")).length;
-  const beacons = sessions.reduce((acc, s) => acc + s.beacons, 0);
-  const silent = sessions.filter((s) => s.beacons === 0).length;
+  const beacons = sessions.reduce((acc, s) => acc + totalBeacons(s.beaconsByHost), 0);
+  const silent = sessions.filter((s) => totalBeacons(s.beaconsByHost) === 0).length;
+  const byHost = expected.map((host) => `${host} ${sessions.reduce((acc, s) => acc + beaconsTo(s.beaconsByHost, host), 0)}`);
   return [
     "",
     `pendo ready       ${ready}/${sessions.length} session(s), ${mismatched} with an id mismatch`,
     `pendo beacons     ${beacons} total, ${silent} session(s) with none`,
+    ...(byHost.length > 0 ? [`pendo by host     ${byHost.join(", ")}`] : []),
   ];
 }
 
 /** The bot's only Pendo contact: wait for the agent, then read two getters. Nothing is sent or changed. */
-async function readPendoState(page: Page): Promise<PendoIds | "not-ready"> {
+async function readPendoState(page: Page): Promise<PendoState | "not-ready"> {
   try {
     await page.waitForFunction(() => (window as PendoWindow).pendo?.isReady?.() === true, undefined, { timeout: PENDO_READY_TIMEOUT_MS });
   } catch (err) {
@@ -473,24 +502,33 @@ async function readPendoState(page: Page): Promise<PendoIds | "not-ready"> {
     const agent = (window as PendoWindow).pendo;
     const visitorId = agent?.getVisitorId?.();
     const accountId = agent?.getAccountId?.();
-    return { visitorId: typeof visitorId === "string" ? visitorId : "", accountId: typeof accountId === "string" ? accountId : "" };
+    return {
+      visitorId: typeof visitorId === "string" ? visitorId : "",
+      accountId: typeof accountId === "string" ? accountId : "",
+      // Only the fan-out router has agentCount; the snippet's agent is a single one.
+      agents: agent?.agentCount ?? 1,
+    };
   });
 }
 
 /** Read-only getters the Pendo agent exposes; `src/global.d.ts` types only the write API. */
 type PendoWindow = Window & {
-  pendo?: { isReady?: () => boolean; getVisitorId?: () => unknown; getAccountId?: () => unknown };
+  pendo?: { isReady?: () => boolean; getVisitorId?: () => unknown; getAccountId?: () => unknown; agentCount?: number };
 };
 
 /** Never throws: a Pendo problem is a data-quality warning and must not fail the session or the run. */
-export async function checkPendo(read: () => Promise<PendoIds | "not-ready">, seed: SeedData | null, log: (msg: string) => void): Promise<PendoReading> {
+export async function checkPendo(read: () => Promise<PendoState | "not-ready">, seed: SeedData | null, log: (msg: string) => void): Promise<PendoReading> {
   let reading: PendoReading;
   try {
     const state = await read();
     reading =
       state === "not-ready"
         ? { status: "not-ready" }
-        : { status: "ready", ...comparePendoIds(state, seed === null ? null : { visitorId: seed.user.id, accountId: seed.workspace.id }) };
+        : {
+            status: "ready",
+            ...comparePendoIds(state, seed === null ? null : { visitorId: seed.user.id, accountId: seed.workspace.id }),
+            agents: state.agents,
+          };
   } catch (err) {
     reading = { status: "failed", reason: firstLine(err) };
   }
@@ -802,7 +840,7 @@ async function runOneSession(
     }),
     assistantLog: { turns: [], capSkips: 0, capReached: false },
   };
-  const pendo: SessionPendo = { reading: { status: "unchecked" }, beacons: 0 };
+  const pendo: SessionPendo = { reading: { status: "unchecked" }, beaconsByHost: {} };
 
   let context: BrowserContext | null = null;
   let page: Page | null = null;
@@ -815,7 +853,9 @@ async function runOneSession(
     page = await context.newPage();
     // Passive: counts what the page sends, never changes or blocks it.
     page.on("request", (request) => {
-      if (isPendoBeacon(request.url())) pendo.beacons += 1;
+      if (!isPendoBeacon(request.url())) return;
+      const { hostname } = new URL(request.url());
+      pendo.beaconsByHost[hostname] = (pendo.beaconsByHost[hostname] ?? 0) + 1;
     });
     // MUST come before the first navigation: it installs the no-op `__name`
     // polyfill without which every page.evaluate in the bot (seeding
@@ -839,7 +879,7 @@ async function runOneSession(
       screenshot = await captureFailure(page, planned, failureDir, err, log);
     }
   } finally {
-    log(formatBeaconLine(pendo.beacons, counters.actions));
+    log(formatBeaconLine(pendo.beaconsByHost, counters.actions));
     if (context !== null) {
       try {
         await context.close();
@@ -900,7 +940,7 @@ async function runPool(
               url: null,
               screenshot: null,
               assistant: { turns: [], capSkips: 0, capReached: false },
-              pendo: { reading: { status: "unchecked" }, beacons: 0 },
+              pendo: { reading: { status: "unchecked" }, beaconsByHost: {} },
             };
           }
         }

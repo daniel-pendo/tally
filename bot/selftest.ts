@@ -20,6 +20,7 @@ import {
   ASSISTANT_TURNS_PER_ACTION_MAX,
   ASSISTANT_TURNS_PER_RUN_MAX,
   ASSISTANT_TURNS_PER_SESSION_MAX,
+  PENDO_EXPECTED_HOSTS,
   type Region,
   type Rng,
 } from "./config";
@@ -34,7 +35,7 @@ import {
   type SeedData,
 } from "./personas";
 import { planWorkspaceRename, runCapCutLine, takeRunTurn } from "./actions";
-import { checkPendo, comparePendoIds, formatAssistantBlock, formatBeaconLine, formatPendoBlock, formatPendoReading, isPendoBeacon } from "./run";
+import { checkPendo, comparePendoIds, formatAssistantBlock, formatBeaconLine, formatPendoBlock, formatPendoReading, isPendoBeacon, missingBeaconHosts } from "./run";
 import { buildIdentifyOptions } from "../app/src/lib/analytics";
 import {
   ARCHETYPE_STYLE,
@@ -1258,11 +1259,39 @@ check("Pendo ids: returning sessions must match the seed, new visitors only need
   assert.deepStrictEqual(comparePendoIds({ visitorId: "", accountId: "" }, seeded), { visitor: "mismatch", account: "mismatch" });
   assert.deepStrictEqual(comparePendoIds({ visitorId: "fresh-user", accountId: "fresh-ws" }, null), { visitor: "match", account: "match" });
   assert.deepStrictEqual(comparePendoIds({ visitorId: "fresh-user", accountId: "" }, null), { visitor: "match", account: "mismatch" });
-  assert.strictEqual(formatPendoReading({ status: "ready", visitor: "match", account: "mismatch" }), "pendo: ready visitor=match account=mismatch");
+  assert.strictEqual(formatPendoReading({ status: "ready", visitor: "match", account: "mismatch", agents: 1 }), "pendo: ready visitor=match account=mismatch");
+  assert.strictEqual(formatPendoReading({ status: "ready", visitor: "match", account: "match", agents: 2 }), "pendo: ready visitor=match account=match agents=2");
   assert.strictEqual(formatPendoReading({ status: "not-ready" }), "pendo: not ready after 15000ms (data-quality warning)");
-  assert.strictEqual(formatBeaconLine(12, 5), "pendo: 12 beacons");
-  assert.strictEqual(formatBeaconLine(0, 0), "pendo: 0 beacons");
-  assert.strictEqual(formatBeaconLine(0, 3), "pendo: 0 beacons (data-quality warning: 3 action(s) ran)");
+});
+
+const DEV_HOST = "pendo-dev.pendo-dev.com";
+const IONCHEF_HOST = "pendo-ionchef.pendo-dev.com";
+const BOTH_HOSTS = [DEV_HOST, IONCHEF_HOST];
+
+check("the bot expects beacons from the dev and ionchef hosts by default", () => {
+  if (process.env.BOT_PENDO_HOSTS === undefined) assert.deepStrictEqual(PENDO_EXPECTED_HOSTS, BOTH_HOSTS);
+});
+
+check("a beacon to the ionchef data host is counted", () => {
+  assert.strictEqual(isPendoBeacon(`https://data.${IONCHEF_HOST}/data/ptm.gif/key?v=1`), true);
+});
+
+check("missingBeaconHosts lists each expected host that received no beacon", () => {
+  assert.deepStrictEqual(missingBeaconHosts({ [`data.${DEV_HOST}`]: 4 }, BOTH_HOSTS), [IONCHEF_HOST]);
+  assert.deepStrictEqual(missingBeaconHosts({ [`data.${DEV_HOST}`]: 4, [`data.${IONCHEF_HOST}`]: 1 }, BOTH_HOSTS), []);
+  assert.deepStrictEqual(missingBeaconHosts({ [`data.${DEV_HOST}`]: 4, [`data.${IONCHEF_HOST}`]: 0 }, BOTH_HOSTS), [IONCHEF_HOST]);
+  assert.deepStrictEqual(missingBeaconHosts({}, BOTH_HOSTS), BOTH_HOSTS);
+});
+
+check("the session beacon line totals every host and names a quiet one once actions ran", () => {
+  const both = { [`data.${DEV_HOST}`]: 7, [`data.${IONCHEF_HOST}`]: 5 };
+  const oneQuiet = { [`data.${DEV_HOST}`]: 7 };
+  assert.strictEqual(formatBeaconLine(both, 5, BOTH_HOSTS), "pendo: 12 beacons");
+  assert.strictEqual(formatBeaconLine({}, 0, BOTH_HOSTS), "pendo: 0 beacons");
+  assert.strictEqual(formatBeaconLine(oneQuiet, 0, BOTH_HOSTS), "pendo: 7 beacons");
+  assert.strictEqual(formatBeaconLine(oneQuiet, 3, BOTH_HOSTS), `pendo: 0 beacons from ${IONCHEF_HOST} (data-quality warning: 3 action(s) ran)`);
+  assert.strictEqual(formatBeaconLine({}, 3, BOTH_HOSTS), `pendo: 0 beacons from ${DEV_HOST}, ${IONCHEF_HOST} (data-quality warning: 3 action(s) ran)`);
+  assert.strictEqual(formatBeaconLine({}, 3, []), "pendo: 0 beacons (data-quality warning: 3 action(s) ran)");
 });
 
 const pendoCheckLines: string[] = [];
@@ -1270,7 +1299,7 @@ const pendoCheckReadings = [
   await checkPendo(async () => { throw new Error("page.evaluate: Execution context was destroyed\n    at stack"); }, null, (msg) => pendoCheckLines.push(msg)),
   await checkPendo(() => Promise.reject("not an Error"), null, (msg) => pendoCheckLines.push(msg)),
   await checkPendo(async () => "not-ready", null, (msg) => pendoCheckLines.push(msg)),
-  await checkPendo(async () => ({ visitorId: "fresh-user", accountId: "fresh-ws" }), null, (msg) => pendoCheckLines.push(msg)),
+  await checkPendo(async () => ({ visitorId: "fresh-user", accountId: "fresh-ws", agents: 2 }), null, (msg) => pendoCheckLines.push(msg)),
 ];
 
 check("a Pendo read that throws is logged as a data-quality warning, never rethrown (R4)", () => {
@@ -1278,26 +1307,38 @@ check("a Pendo read that throws is logged as a data-quality warning, never rethr
     { status: "failed", reason: "page.evaluate: Execution context was destroyed" },
     { status: "failed", reason: "not an Error" },
     { status: "not-ready" },
-    { status: "ready", visitor: "match", account: "match" },
+    { status: "ready", visitor: "match", account: "match", agents: 2 },
   ]);
   assert.deepStrictEqual(pendoCheckLines, [
     "pendo: check failed (page.evaluate: Execution context was destroyed) (data-quality warning)",
     "pendo: check failed (not an Error) (data-quality warning)",
     "pendo: not ready after 15000ms (data-quality warning)",
-    "pendo: ready visitor=match account=match",
+    "pendo: ready visitor=match account=match agents=2",
   ]);
-  assert.deepStrictEqual(formatPendoBlock([{ reading: pendoCheckReadings[0], beacons: 3 }]).slice(1), ["pendo ready       0/1 session(s), 0 with an id mismatch", "pendo beacons     3 total, 0 session(s) with none"]);
+  assert.deepStrictEqual(formatPendoBlock([{ reading: pendoCheckReadings[0], beaconsByHost: { [`data.${DEV_HOST}`]: 3 } }], [DEV_HOST]).slice(1), [
+    "pendo ready       0/1 session(s), 0 with an id mismatch",
+    "pendo beacons     3 total, 0 session(s) with none",
+    `pendo by host     ${DEV_HOST} 3`,
+  ]);
 });
 
-check("the run summary's pendo block counts ready sessions, mismatches, beacons and silent sessions", () => {
-  assert.deepStrictEqual(formatPendoBlock([]), ["", "pendo ready       0/0 session(s), 0 with an id mismatch", "pendo beacons     0 total, 0 session(s) with none"]);
-  const lines = formatPendoBlock([
-    { reading: { status: "ready", visitor: "match", account: "match" }, beacons: 20 },
-    { reading: { status: "ready", visitor: "match", account: "mismatch" }, beacons: 4 },
-    { reading: { status: "not-ready" }, beacons: 0 },
-    { reading: { status: "unchecked" }, beacons: 0 },
+check("the run summary's pendo block counts ready sessions, mismatches, beacons, silent sessions and each host", () => {
+  assert.deepStrictEqual(formatPendoBlock([], []), ["", "pendo ready       0/0 session(s), 0 with an id mismatch", "pendo beacons     0 total, 0 session(s) with none"]);
+  const lines = formatPendoBlock(
+    [
+      { reading: { status: "ready", visitor: "match", account: "match", agents: 2 }, beaconsByHost: { [`data.${DEV_HOST}`]: 12, [`data.${IONCHEF_HOST}`]: 8 } },
+      { reading: { status: "ready", visitor: "match", account: "mismatch", agents: 2 }, beaconsByHost: { [`data.${DEV_HOST}`]: 4 } },
+      { reading: { status: "not-ready" }, beaconsByHost: {} },
+      { reading: { status: "unchecked" }, beaconsByHost: {} },
+    ],
+    [...BOTH_HOSTS, "pendo-quiet.example.com"],
+  );
+  assert.deepStrictEqual(lines, [
+    "",
+    "pendo ready       2/4 session(s), 1 with an id mismatch",
+    "pendo beacons     24 total, 2 session(s) with none",
+    `pendo by host     ${DEV_HOST} 16, ${IONCHEF_HOST} 8, pendo-quiet.example.com 0`,
   ]);
-  assert.deepStrictEqual(lines, ["", "pendo ready       2/4 session(s), 1 with an id mismatch", "pendo beacons     24 total, 2 session(s) with none"]);
 });
 
 // --- Pure usage ------------------------------------------------------------------
@@ -1396,7 +1437,7 @@ const CLEAN_FIXTURE: ReadonlyMap<string, string> = new Map([
       "async function readPendoState(page: Page): Promise<void> {\n",
       "  await page.waitForFunction(() => (window as PendoWindow).pendo?.isReady?.() === true);\n",
       "  await page.evaluate(() => {\n    const agent = (window as PendoWindow).pendo;\n    return [agent?.getVisitorId?.(), agent?.getAccountId?.()];\n  });\n}\n",
-      'page.on("request", (request) => {\n  if (isPendoBeacon(request.url())) pendo.beacons += 1;\n});\nlog(outcome.pendo);\n',
+      'page.on("request", (request) => {\n  if (isPendoBeacon(request.url())) pendo.beaconsByHost[host] += 1;\n});\nlog(outcome.pendo);\n',
     ].join(""),
   ],
   ["assistant-prompts.ts", "export const x = 1;"],

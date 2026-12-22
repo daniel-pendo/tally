@@ -9,6 +9,9 @@ function spyAgent() {
     track: vi.fn(),
     trackAgent: vi.fn(),
     pageLoad: vi.fn(),
+    isReady: vi.fn(() => true),
+    getVisitorId: vi.fn(() => "v1"),
+    getAccountId: vi.fn(() => "a1"),
   } satisfies PendoAgent;
 }
 
@@ -72,6 +75,32 @@ describe("createPendoRouter", () => {
     createPendoRouter([agent]).pageLoad();
 
     expect(agent.seen).toBe("dev");
+  });
+});
+
+describe("the router's read-only getters", () => {
+  it("is ready only when every configured agent started and is ready", () => {
+    const loading = spyAgent();
+    loading.isReady.mockReturnValue(false);
+
+    expect(createPendoRouter([spyAgent(), spyAgent()], 2).isReady()).toBe(true);
+    expect(createPendoRouter([spyAgent(), loading], 2).isReady()).toBe(false);
+    expect(createPendoRouter([spyAgent()], 2).isReady()).toBe(false);
+    expect(createPendoRouter([], 0).isReady()).toBe(false);
+  });
+
+  it("reports how many agents it routes to", () => {
+    expect(createPendoRouter([spyAgent(), spyAgent()]).agentCount).toBe(2);
+  });
+
+  it("returns an id only when every agent holds the same one", () => {
+    const other = spyAgent();
+    other.getVisitorId.mockReturnValue("v2");
+    const router = createPendoRouter([spyAgent(), other]);
+
+    expect(router.getVisitorId()).toBe("");
+    expect(router.getAccountId()).toBe("a1");
+    expect(createPendoRouter([]).getVisitorId()).toBe("");
   });
 });
 

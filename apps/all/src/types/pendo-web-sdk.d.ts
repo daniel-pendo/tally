@@ -8,5 +8,5 @@ declare module "@pendo/web-sdk" {
       dataHost?: string;
       globalKey?: string;
     },
-  ): Promise<PendoSDK>;
+  ): Promise<import("../lib/pendo-router").PendoAgent>;
 }

@@ -160,6 +160,7 @@ what they affect.
 | `QUICK_ADD_CHIPS_TIMEOUT_MS` (5000) | How long the quick-add palette gets to load its category chips. Shorter on purpose — a genuinely empty result should fail fast. | 2000–10000. |
 | `ASSISTANT_RESPONSE_TIMEOUT_MS` (60000) | How long one assistant reply, including its tool rounds, gets before `askAssistant` fails. | 30000–120000. |
 | `PENDO_READY_TIMEOUT_MS` (15000) | How long the once-per-session Pendo check waits for `pendo.isReady()` before logging a data-quality warning. | 5000–30000. |
+| `PENDO_EXPECTED_HOSTS` (`pendo-dev.pendo-dev.com,pendo-ionchef.pendo-dev.com`, env `BOT_PENDO_HOSTS`) | Hosts that must each receive a session's beacons, matched as hostname substrings. A quiet one is a data-quality warning. | One host per env the app sends to. |
 | `SCREENSHOT_TIMEOUT_MS` (15000) | How long a failure screenshot gets to be taken. Short on purpose — a hung page is usually *why* the session is failing. | 5000–20000. |
 
 There are a few more small pools not listed above (transaction backdating,
@@ -411,6 +412,7 @@ intent  turns  match  miss  overreach  unavailable  error
 
 pendo ready       <ready>/<sessions> session(s), <count> with an id mismatch
 pendo beacons     <count> total, <count> session(s) with none
+pendo by host     <host> <count>, <host> <count>
 ```
 
 The `assistant` and `pendo` blocks are explained in "Assistant prompts" below.
@@ -586,6 +588,7 @@ intent            turns  match  miss  overreach  unavailable  error
 
 pendo ready       <ready>/<sessions> session(s), <n> with an id mismatch
 pendo beacons     <n> total, <n> session(s) with none
+pendo by host     <host> <n>, <host> <n>
 ```
 
 `in-scope match` counts only the first seven intents, with a valid scope and
@@ -593,14 +596,17 @@ an answer. `pendo ready` is the once-per-session read-only check: after
 seeding (or after workspace setup for a new visitor) the bot waits up to
 `PENDO_READY_TIMEOUT_MS` for `pendo.isReady()`, then reads `getVisitorId()` and
 `getAccountId()`; a returning persona must match its seeded `user.id` and
-`workspace.id`. If the read itself throws (say the page is still navigating),
+`workspace.id`. In the fan-out build (`apps/all`) `window.pendo` is the router:
+it is ready only once every env's agent started and is ready, an id reads as
+empty (a mismatch) if the agents disagree, and the line ends `agents=<n>`. If the read itself throws (say the page is still navigating),
 the session logs `pendo: check failed (<reason>) (data-quality warning)` and
 carries on; it is never a session failure. `pendo beacons` counts requests to a host containing `pendo`
 whose path contains `/data/ptm.gif/` — Pendo's event beacon, one per click or
 page view (measured October 2026; the agent's other `/data/` calls —
 `guide.json`, `guide.gif`, `segmentflag.json`, `recordingconf`, `devlog`,
 `rec` — are guide, config and replay traffic and are not counted). A session
-that ran actions but sent no beacon logs a data-quality warning. Neither block
+that ran actions but sent no beacon to one of `PENDO_EXPECTED_HOSTS` logs a
+data-quality warning naming that host; `pendo by host` totals each one. Neither block
 changes the exit code.
 
 ### Pure usage

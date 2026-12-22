@@ -25,5 +25,5 @@ export async function bootPendo(): Promise<void> {
     if (result.status === "fulfilled") agents.push(result.value);
     else console.warn(`Pendo agent for ${PENDO_ENVS[index].contentHost} failed to start`, result.reason);
   });
-  registerGlobalPendo(createPendoRouter(agents));
+  registerGlobalPendo(createPendoRouter(agents, PENDO_ENVS.length));
 }
