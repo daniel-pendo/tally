@@ -95,7 +95,7 @@ bot run, and one AI-coding spend to feed all envs.
 
 ## Architecture
 
-### Repo layout (`daniel-pendo/expensify`, public, default branch `main`)
+### Repo layout (`daniel-pendo/tally`, public, default branch `main`)
 
 ```
 app/                 canonical app source; instrumentation is a template (no env key)
@@ -162,7 +162,7 @@ docs/
 
 ### Machine users
 
-3 personal GitHub accounts added as collaborators (Write) on `daniel-pendo/expensify` —
+3 personal GitHub accounts added as collaborators (Write) on `daniel-pendo/tally` —
 free on the Free plan, unlike the $21/seat org (a public repo still needs collaborator
 write access to push branches and open PRs): `expensify-author`, `expensify-reviewer-a`,
 `expensify-reviewer-b`.

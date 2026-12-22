@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Repo: `daniel-pendo/expensify`, **public**, default branch `main`. Never commit a Fireworks/Anthropic/GitHub token; only Pendo install keys (public identifiers) go in `envs.json`.
+- Repo: `daniel-pendo/tally`, **public**, default branch `main`. Never commit a Fireworks/Anthropic/GitHub token; only Pendo install keys (public identifiers) go in `envs.json`.
 - Env folders must keep the **standard snippet form** (`https://<cdnHost>/agent/static/<apiKey>/pendo.js` + the `})('<apiKey>')` IIFE) — Novus's key extractor only recognises those literal positions.
 - `apps/all/` is never a Novus app scope; env folders never get a second env's key.
 - Node 22 (`.nvmrc`), npm. Reference app's bot contract: `bot/selftest.ts` + `bot/tsconfig.json` must keep passing after every task that touches `app/`.
@@ -63,9 +63,9 @@ Expected: app builds; selftest prints its pass summary and exits 0; typecheck ex
 
 ```bash
 git init -b main && git add -A && git commit -m "Bootstrap expensify from expense-tracker-data-gen"
-gh repo create daniel-pendo/expensify --public --source=. --remote=origin --push
+gh repo create daniel-pendo/tally --public --source=. --remote=origin --push
 ```
-Expected: `gh repo view daniel-pendo/expensify` shows the repo public with `main` pushed.
+Expected: `gh repo view daniel-pendo/tally` shows the repo public with `main` pushed.
 
 ---
 
@@ -204,8 +204,8 @@ Tests (names + assertions):
 **Interfaces:**
 - Runbook covers, per env: fill `envs.json` → `node scripts/materialize.mjs` → commit → connect repo in that env's Novus with app scope `apps/<env>/` → install that env's GitHub App on `daniel-pendo` → confirm self-overwrite no-op → verify data via the bot summary.
 
-- [ ] **Step 1: Write the workflow + runbook**; set `gh variable set APP_URL --repo daniel-pendo/expensify --body "https://<apps/all deployment>"`.
-- [ ] **Step 2: Verify a manual run** — `gh workflow run usage-bot.yml --repo daniel-pendo/expensify -f sessions=1` → run succeeds and the summary shows beacons from every expected host (or documents the missing env until it's connected).
+- [ ] **Step 1: Write the workflow + runbook**; set `gh variable set APP_URL --repo daniel-pendo/tally --body "https://<apps/all deployment>"`.
+- [ ] **Step 2: Verify a manual run** — `gh workflow run usage-bot.yml --repo daniel-pendo/tally -f sessions=1` → run succeeds and the summary shows beacons from every expected host (or documents the missing env until it's connected).
 - [ ] **Step 3: Commit** — `git add .github docs CLAUDE.md && git commit -m "Add usage-bot workflow and Novus onboarding runbook"`
 
 ---
