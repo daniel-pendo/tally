@@ -7,6 +7,7 @@ import { identify } from "@/lib/analytics";
 import { useAuthContext } from "@/features/auth/hooks/auth-context";
 import { WorkspaceSetupForm, type WorkspaceFormValues } from "../components/workspace-setup-form";
 import type { Workspace } from "@/types";
+import { BrandMark } from "@/shared/components/brand-mark";
 
 export function WorkspaceSetupPage() {
   const { user, setActiveWorkspace } = useAuthContext();
@@ -43,8 +44,9 @@ export function WorkspaceSetupPage() {
   return (
     <div className="min-h-svh bg-background flex flex-col items-center justify-center p-12">
       <div className="mb-10 flex flex-col items-center gap-1 section-enter">
+        <BrandMark className="size-6 text-primary" />
         <span className="font-mono text-[11px] tracking-[0.35em] uppercase text-muted-foreground">
-          — Ledger —
+          — Tally —
         </span>
         <p className="font-mono text-[10px] text-muted-foreground/60 tracking-wider">
           One more step

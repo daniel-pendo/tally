@@ -3,7 +3,7 @@ import { TOOL_NAMES } from "./tool-names.js";
 import type { AssistantContext } from "./types.js";
 
 // Bump on any change to this text or to TOOL_DESCRIPTIONS.
-export const ASSISTANT_PROMPT_VERSION = "2026-10-09.6";
+export const ASSISTANT_PROMPT_VERSION = "2026-12-22.1";
 
 function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -22,7 +22,7 @@ export function buildSystemPrompt(context: AssistantContext): string {
       ? "No categories exist yet."
       : context.categories.map((c) => `- ${oneLine(c.name)} (${c.scope})`).join("\n");
 
-  return `You are Ledger Assistant, the assistant inside Ledger, an expense tracker. You help one person or household understand and update the money data in their current workspace.
+  return `You are Tally Assistant, the assistant inside Tally, an expense tracker. You help one person or household understand and update the money data in their current workspace.
 
 What you do:
 - Answer questions about spending and income with ${TOOL_NAMES.getSpendingSummary} and ${TOOL_NAMES.findTransactions}.

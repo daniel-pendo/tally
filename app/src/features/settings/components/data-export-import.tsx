@@ -28,7 +28,7 @@ export function DataExportImport() {
       ]);
       const data = { workspace, transactions, categories, goals, budgets, exportedAt: new Date().toISOString() };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      downloadBlob(blob, `expense-tracker-export-${new Date().toISOString().slice(0, 10)}.json`);
+      downloadBlob(blob, `tally-export-${new Date().toISOString().slice(0, 10)}.json`);
       pendo?.track("data_exported", {
         format: "json",
         transactionCount: transactions.length,

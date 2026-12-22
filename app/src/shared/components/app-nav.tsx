@@ -3,6 +3,7 @@ import { LogOut } from "lucide-react";
 import Avatar from "boring-avatars";
 import { cn } from "@/lib/utils";
 import { useAuthContext } from "@/features/auth/hooks/auth-context";
+import { BrandMark } from "@/shared/components/brand-mark";
 
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/" },
@@ -22,8 +23,9 @@ export function AppNav() {
 
         {/* Brand */}
         <div className="flex items-center gap-3 pr-8 border-r border-border/40 h-full shrink-0">
+          <BrandMark className="size-4 text-primary" />
           <span className="font-mono text-xs font-bold tracking-widest uppercase select-none text-foreground">
-            Ledger
+            Tally
           </span>
           {workspace?.name && (
             <>

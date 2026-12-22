@@ -4,6 +4,7 @@ import { BpBox } from "@/shared/components/bp-box";
 import { useAuthContext } from "../hooks/auth-context";
 import { SignInForm } from "../components/sign-in-form";
 import type { SignInFormValues } from "../schemas/auth.schema";
+import { BrandMark } from "@/shared/components/brand-mark";
 
 export function SignInPage() {
   const { signIn, hasWorkspace } = useAuthContext();
@@ -25,8 +26,9 @@ export function SignInPage() {
     <div className="min-h-svh bg-background flex flex-col items-center justify-center p-12">
       {/* Brand mark */}
       <div className="mb-10 flex flex-col items-center gap-1 section-enter">
+        <BrandMark className="size-6 text-primary" />
         <span className="font-mono text-[11px] tracking-[0.35em] uppercase text-muted-foreground">
-          — Ledger —
+          — Tally —
         </span>
         <p className="font-mono text-[10px] text-muted-foreground/60 tracking-wider">
           Local finance tracking
