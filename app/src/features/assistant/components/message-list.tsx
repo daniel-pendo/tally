@@ -18,7 +18,7 @@ function EmptyState() {
       <MessageSquareText className="size-6 text-muted-foreground/40" />
       <p className="font-mono text-[11px] tracking-wider uppercase text-muted-foreground/60">Ask about your money</p>
       <p className="max-w-xs text-sm text-muted-foreground">
-        Answers use your workspace data. Messages are sent to Anthropic to generate replies.
+        Answers use your workspace data. Messages are sent to Fireworks AI to generate replies.
       </p>
       <ul className="flex flex-col gap-1 font-mono text-[11px] text-muted-foreground/60">
         {EXAMPLES.map((example) => (
