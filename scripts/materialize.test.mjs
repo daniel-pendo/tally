@@ -16,6 +16,10 @@ function fixture(t, envs = { dev: DEV, "scrum-ionchef": IONCHEF }) {
   mkdirSync(join(root, "app/src/lib"), { recursive: true });
   writeFileSync(join(root, "app/src/lib/pendo-boot.ts"), "// snippet boot\n");
   writeFileSync(
+    join(root, "app/src/lib/analytics.ts"),
+    'const ASSISTANT_AGENT_ID = "__PENDO_AGENT_ID__";\nexport {};\n',
+  );
+  writeFileSync(
     join(root, "app/index.html"),
     `<head>
     <script>
@@ -110,6 +114,22 @@ test("materialize writes apps/all with PENDO_ENVS for every env and no snippet",
   assert.ok(!html.includes("pendo.js"));
   assert.ok(!html.includes("__PENDO_"));
   assert.ok(html.includes('src="/src/main.tsx"'));
+});
+
+test("fills the assistant agent id per env, empty when unset", (t) => {
+  const custom = { ...IONCHEF, agentId: "ionchef-agent" };
+  const root = fixture(t, { dev: env("<set-me>", DEV.cdnHost), "scrum-ionchef": custom });
+  materialize(root);
+  assert.match(read(root, "apps/scrum-ionchef/src/lib/analytics.ts"), /"ionchef-agent"/);
+  assert.match(read(root, "apps/dev/src/lib/analytics.ts"), /const ASSISTANT_AGENT_ID = "";/);
+  assert.match(read(root, "apps/all/src/lib/analytics.ts"), /const ASSISTANT_AGENT_ID = "";/);
+  assert.ok(!read(root, "apps/dev/src/lib/analytics.ts").includes("__PENDO_"));
+});
+
+test("throws when the agent id placeholder is missing from analytics.ts", (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, "app/src/lib/analytics.ts"), "export {};\n");
+  assert.throws(() => materialize(root), /agent id placeholder/);
 });
 
 test("only apps/all gets the fan-out boot", (t) => {

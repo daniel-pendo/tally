@@ -54,8 +54,8 @@ The scan then finds the env's own key and Novus shows "Novus is already installe
 From the merged install PR's `apps/<env>/index.html` copy `apiKey` and `cdnHost`; from the env's
 Pendo app copy its `agentId`. Fill the env's entry in `envs.json`: `apiKey`, `cdnHost`, `region`,
 `dataHost` / `contentHost` if the env needs them (empty means the default), and `agentId`. Pendo
-install keys are public; commit no other kind of key. An empty `agentId` sends the reference app's
-id, from `app/src/lib/analytics.ts`.
+install keys are public; commit no other kind of key. An empty `agentId` sends none, and Pendo
+drops the assistant's agent events.
 
 ```sh
 node scripts/materialize.mjs

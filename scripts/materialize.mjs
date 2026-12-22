@@ -59,9 +59,23 @@ function stripSnippet(out) {
   writeFileSync(indexPath, html.replace(SNIPPET, ""));
 }
 
+// Fills the assistant agent id placeholder in a copied analytics.ts. Empty
+// sends no id, so Pendo drops the event rather than crediting another app.
+function fillAgentId(out, agentId) {
+  const path = join(out, "src/lib/analytics.ts");
+  const source = readFileSync(path, "utf8");
+  const replaced = source.replaceAll('"__PENDO_AGENT_ID__"', JSON.stringify(agentId || ""));
+  if (replaced === source) {
+    throw new Error("app/src/lib/analytics.ts: could not find the Pendo agent id placeholder");
+  }
+  writeFileSync(path, replaced);
+}
+
 function writeFanout(rootDir, envs) {
   const out = copyApp(rootDir, ALL);
   stripSnippet(out);
+  // apps/all routes each agent's events with that env's own agentId.
+  fillAgentId(out, "");
 
   cpSync(FANOUT_BOOT, join(out, "src/lib/pendo-boot.ts"));
 
@@ -102,6 +116,7 @@ export function materialize(rootDir) {
     if (isUnset(env)) {
       // The folder exists so a Novus app can be scoped to it; it carries no key.
       stripSnippet(out);
+      fillAgentId(out, "");
       assertNoPlaceholders(out);
       written.push(name);
       continue;
@@ -113,6 +128,7 @@ export function materialize(rootDir) {
       .replaceAll("__PENDO_API_KEY__", env.apiKey)
       .replaceAll("__PENDO_CDN_HOST__", env.cdnHost);
     writeFileSync(indexPath, html);
+    fillAgentId(out, env.agentId);
 
     assertNoPlaceholders(out);
     written.push(name);

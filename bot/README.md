@@ -11,7 +11,7 @@ patterns, returning users, funnels people abandon halfway — instead of an
 empty dashboard.
 
 What the app reports to Pendo — the visitor and account fields, and which
-moment fires which call — is documented in `docs/reference/ui-map.md` §11.
+moment fires which call — is documented in `docs/ui-map.md` §11.
 The short version: the Pendo account **is** the workspace, and every member of
 one of the 12 `ACCOUNTS` derives the same workspace row. `bot/selftest.ts`
 enforces that.
@@ -312,7 +312,7 @@ follow-the-sun peak).
 This repo is public, so Actions minutes on standard runners are free. The limit
 that matters is the job's `timeout-minutes: 20`.
 
-Measured on the reference app (40 scheduled runs, 6–11 October 2026): 1.0–4.6
+Measured over 40 scheduled runs (6–11 October 2026): 1.0–4.6
 minutes per run, 2.65 on average. A run that sends all
 `ASSISTANT_TURNS_PER_RUN_MAX` turns adds about 2 minutes. Raising
 `BASE_SESSIONS_PER_RUN` too far can push a run past the 20-minute ceiling.

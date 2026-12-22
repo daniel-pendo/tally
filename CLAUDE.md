@@ -42,7 +42,7 @@ globally; if a future app type pulls in a real DOM type, add
 `"lib": ["ES2022", "DOM"]` to `bot/tsconfig.json`.
 
 So: after any change under `app/src/`, check whether `bot/` has fallen behind,
-and update the bot and `docs/reference/ui-map.md` to match. Then run
+and update the bot and `docs/ui-map.md` to match. Then run
 `node scripts/materialize.mjs`: the bot drives the deployed `apps/all/`, not
 `app/`, so a change that is not regenerated never reaches it.
 
@@ -59,7 +59,7 @@ bot never touches shows up as a dead feature in the analytics.
   beyond them: `userId` is the member's own. `bot/selftest.ts` enforces those
   five fields and nothing wider. The bot's workspace rename is derived from the
   account for the same reason — one member renaming rewrites the shared account
-  for all of them. See `docs/reference/ui-map.md` §11.
+  for all of them. See `docs/ui-map.md` §11.
 - **`app/src/lib/analytics.ts` owns the Pendo payload.** Do not hand-roll an
   identify literal at a call site.
 - **The bot's only test runner is `bot/selftest.ts`**, `assert`-based, run with

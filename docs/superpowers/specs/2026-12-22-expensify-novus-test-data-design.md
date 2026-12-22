@@ -12,8 +12,7 @@ data Novus analyzes:
    env's Pendo subscription.
 2. **Dev-workflow data** — commits, PRs, reviews, merges and CI on the app's own repo.
 
-Built from `anirudha-pendo/expense-tracker-data-gen` (React SPA + IndexedDB + Playwright usage
-bot + Vercel `/api/chat` assistant). First envs: **dev** and **scrum/ionchef**.
+A React SPA + IndexedDB + Playwright usage bot + Vercel `/api/chat` assistant. First envs: **dev** and **scrum/ionchef**.
 
 ## Why
 
@@ -47,8 +46,7 @@ bot run, and one AI-coding spend to feed all envs.
 - The `apps/all/` folder is never an app's scope and never on-boarded — it holds every env's
   key, so onboarding against it would trip the overwrite guard.
 - The dev-bot never lands UI changes that break the usage bot's text-based selectors without
-  the selftest catching them first (the reference repo's CLAUDE.md documents this
-  silent-failure mode).
+  the selftest catching them first (see `CLAUDE.md`, "After changing the app, check the bot").
 
 ## Constraints (verified in the Novus repo and UI)
 
@@ -103,7 +101,7 @@ apps/
   dev/               generated from app/ + envs.json — standard snippet, dev key
   scrum-ionchef/     generated — standard snippet, ionchef key
   all/               generated — npm @pendo/web-sdk, one initialize() per configured env
-bot/                 usage bot (from the reference repo); drives ONLY the apps/all deployment
+bot/                 usage bot; drives ONLY the apps/all deployment
 dev-bot/             AI dev bot, replication script, review/merge choreography
 scripts/             materialize: app/ + envs.json → apps/<env>/
 envs.json            env registry: name, apiKey, cdnHost, dataHost, region

@@ -1,14 +1,13 @@
 # Tally
 
-Tally is an expense tracker that generates Pendo/Novus test data, bootstrapped from
-[anirudha-pendo/expense-tracker-data-gen](https://github.com/anirudha-pendo/expense-tracker-data-gen).
+Tally is an expense tracker that generates Pendo/Novus test data.
 
 | Path | What it is |
 |---|---|
 | `app/` | The canonical React + Vite app |
 | `apps/<env>/`, `apps/all/` | Generated from `app/` + `envs.json`; never hand-edited |
 | `bot/` | Playwright usage bot that drives the app ([bot/README.md](bot/README.md)) |
-| `docs/reference/` | Notes carried over from the reference app |
+| `docs/ui-map.md` | UI map the bot's selectors rely on |
 | `docs/runbooks/` | [Vercel setup](docs/runbooks/vercel-setup.md), [Novus onboarding](docs/runbooks/novus-onboarding.md) |
 
 Design: [docs/superpowers/specs/2026-12-22-expensify-novus-test-data-design.md](docs/superpowers/specs/2026-12-22-expensify-novus-test-data-design.md)

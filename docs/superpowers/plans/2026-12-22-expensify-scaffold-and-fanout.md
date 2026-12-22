@@ -6,7 +6,7 @@
 
 **Architecture:** Canonical app in `app/` with placeholder Pendo snippet; `scripts/materialize.mjs` writes `apps/<env>/` from `envs.json` + `app/`. A gating spike proves npm `@pendo/web-sdk` multi-`initialize()` fans events out; then `apps/all/` becomes the single Vercel deployment and the usage bot's only target. Plan 2 covers the dev-bot.
 
-**Tech Stack:** React 19 + Vite + TS (reference app), Playwright usage bot (tsx), Node 22 `node:test`, Vitest (new, app dispatch tests), `@pendo/web-sdk` (public npm), Vercel, Fireworks via Nexus (`@ai-sdk/openai-compatible`).
+**Tech Stack:** React 19 + Vite + TS, Playwright usage bot (tsx), Node 22 `node:test`, Vitest (new, app dispatch tests), `@pendo/web-sdk` (public npm), Vercel, Fireworks via Nexus (`@ai-sdk/openai-compatible`).
 
 **Spec:** `docs/superpowers/specs/2026-12-22-expensify-novus-test-data-design.md`
 
@@ -15,7 +15,7 @@
 - Repo: `daniel-pendo/tally`, **public**, default branch `main`. Never commit a Fireworks/Anthropic/GitHub token; only Pendo install keys (public identifiers) go in `envs.json`.
 - Env folders must keep the **standard snippet form** (`https://<cdnHost>/agent/static/<apiKey>/pendo.js` + the `})('<apiKey>')` IIFE) — Novus's key extractor only recognises those literal positions.
 - `apps/all/` is never a Novus app scope; env folders never get a second env's key.
-- Node 22 (`.nvmrc`), npm. Reference app's bot contract: `bot/selftest.ts` + `bot/tsconfig.json` must keep passing after every task that touches `app/`.
+- Node 22 (`.nvmrc`), npm. Bot contract: `bot/selftest.ts` + `bot/tsconfig.json` must keep passing after every task that touches `app/`.
 - Commits signed, conventional messages, one commit per task step as listed.
 
 ## Review Focus
@@ -29,22 +29,22 @@
 
 ---
 
-### Task 1: Bootstrap the repo from the reference app
+### Task 1: Bootstrap the repo from the app source
 
 **Files:**
-- Create: `app/` (reference root app files), `bot/` (reference `bot/`), `.gitignore`, `README.md`, `CLAUDE.md`, `.nvmrc` (`22`)
+- Create: `app/`, `bot/`, `.gitignore`, `README.md`, `CLAUDE.md`, `.nvmrc` (`22`)
 - Modify: `bot/tsconfig.json`, `bot/selftest.ts`, `bot/actions.ts` (import paths `../src` → `../app/src`)
 
 **Interfaces:**
 - Produces: canonical app at `app/` (reference source unchanged); bot at `bot/` importing app contracts from `../app/src/...`; repo root git history.
 
-- [ ] **Step 1: Copy the reference repo content into place**
+- [ ] **Step 1: Copy the app source into place**
 
-Copy from a fresh clone of `anirudha-pendo/expense-tracker-data-gen` (do not copy `.git`, `.github`, `.claude`, `.agents`, `bot/`, `docs/` into `app/`):
+Copy the app source (do not copy `.git`, `.github`, `.claude`, `.agents`, `bot/`, `docs/` into `app/`):
 - into `app/`: `src/ api/ public/ index.html package.json package-lock.json vite.config.ts tsconfig*.json eslint.config.js components.json vercel.json`
-- into `bot/`: the reference `bot/` directory
-- into `docs/reference/`: reference `CLAUDE.md`, `docs/superpowers/ui-map.md` (keep our `docs/superpowers/specs|plans` where they are)
-- root: `.gitignore` (node_modules, dist, .vercel, bot/failures), `README.md` (short: what this repo is, points to the spec), `CLAUDE.md` (adapted from reference: paths now `app/`, `bot/`), `.nvmrc` = `22`
+- into `bot/`: the `bot/` directory
+- into `docs/`: `ui-map.md`
+- root: `.gitignore` (node_modules, dist, .vercel, bot/failures), `README.md` (short: what this repo is, points to the spec), `CLAUDE.md` (paths `app/`, `bot/`), `.nvmrc` = `22`
 
 - [ ] **Step 2: Fix bot imports for the `app/` move**
 
@@ -62,7 +62,7 @@ Expected: app builds; selftest prints its pass summary and exits 0; typecheck ex
 - [ ] **Step 4: Create the GitHub repo and push**
 
 ```bash
-git init -b main && git add -A && git commit -m "Bootstrap expensify from expense-tracker-data-gen"
+git init -b main && git add -A && git commit -m "Bootstrap Tally"
 gh repo create daniel-pendo/tally --public --source=. --remote=origin --push
 ```
 Expected: `gh repo view daniel-pendo/tally` shows the repo public with `main` pushed.
