@@ -76,12 +76,12 @@ export function MonthlyTrendChart({ data, currency, locale, isLoading }: Monthly
             <CartesianGrid strokeDasharray="3 3" stroke={GRID_COLOR} vertical={false} />
             <XAxis
               dataKey="month"
-              tick={{ fontSize: 10, fill: MUTED, fontFamily: "ui-monospace, monospace" }}
+              tick={{ fontSize: 10, fill: MUTED, fontFamily: "'Instrument Sans Variable', sans-serif", style: { fontVariantNumeric: "tabular-nums" } }}
               tickLine={false}
               axisLine={false}
             />
             <YAxis
-              tick={{ fontSize: 10, fill: MUTED, fontFamily: "ui-monospace, monospace" }}
+              tick={{ fontSize: 10, fill: MUTED, fontFamily: "'Instrument Sans Variable', sans-serif", style: { fontVariantNumeric: "tabular-nums" } }}
               tickLine={false}
               axisLine={false}
               tickFormatter={(v: number) =>

@@ -29,3 +29,8 @@ test("the app font is Instrument Sans, with no Geist left", () => {
   assert.match(css, /@import "@fontsource-variable\/instrument-sans"/);
   assert.doesNotMatch(css, /geist/i);
 });
+
+test("no system mono font is left beside the brand font", () => {
+  const offenders = [...sources, "src/index.css"].filter((path) => /ui-monospace/.test(read(path)));
+  assert.deepEqual(offenders, []);
+});
