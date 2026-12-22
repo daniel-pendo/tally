@@ -11,7 +11,7 @@ patterns, returning users, funnels people abandon halfway — instead of an
 empty dashboard.
 
 What the app reports to Pendo — the visitor and account fields, and which
-moment fires which call — is documented in `docs/superpowers/ui-map.md` §11.
+moment fires which call — is documented in `docs/reference/ui-map.md` §11.
 The short version: the Pendo account **is** the workspace, and every member of
 one of the 12 `ACCOUNTS` derives the same workspace row. `bot/selftest.ts`
 enforces that.
@@ -20,9 +20,11 @@ enforces that.
 
 Do these in order.
 
-1. Start the app's dev server, from the **repo root** (not from `bot/`):
+1. Start the app's dev server, from `app/` (not from `bot/`):
 
    ```
+   cd app
+   npm install
    npm run dev
    ```
 
@@ -210,7 +212,7 @@ button. You can optionally set a session count and dry-run there.
 
 ```
 gh workflow run usage-bot.yml \
-  --repo anirudha-pendo/expense-tracker-data-gen \
+  --repo daniel-pendo/tally \
   -f sessions=5 \
   -f dry_run=false
 ```
@@ -229,7 +231,7 @@ curl -X POST \
   -H "Accept: application/vnd.github+json" \
   -H "Authorization: Bearer <YOUR_TOKEN>" \
   -H "X-GitHub-Api-Version: 2022-11-28" \
-  https://api.github.com/repos/anirudha-pendo/expense-tracker-data-gen/dispatches \
+  https://api.github.com/repos/daniel-pendo/tally/dispatches \
   -d '{"event_type":"run-usage-bot"}'
 ```
 
@@ -250,7 +252,7 @@ curl -X POST \
   -H "Accept: application/vnd.github+json" \
   -H "Authorization: Bearer <YOUR_TOKEN>" \
   -H "X-GitHub-Api-Version: 2022-11-28" \
-  https://api.github.com/repos/anirudha-pendo/expense-tracker-data-gen/dispatches \
+  https://api.github.com/repos/daniel-pendo/tally/dispatches \
   -d '{"event_type":"run-usage-bot","client_payload":{"sessions":"5","dry_run":"true"}}'
 ```
 
@@ -279,7 +281,7 @@ per session.
 Set it once:
 
 ```
-gh variable set APP_URL --repo anirudha-pendo/expense-tracker-data-gen --body "https://your-deployed-app.example.com"
+gh variable set APP_URL --repo daniel-pendo/tally --body "https://your-deployed-app.example.com"
 ```
 
 Or in the UI: repo → **Settings** → **Secrets and variables** → **Actions**
