@@ -5,14 +5,16 @@
       "cdnHost": "cdn.pendo-dev.pendo-dev.com",
       "region": "io",
       "dataHost": "",
-      "contentHost": ""
+      "contentHost": "",
+      "agentId": ""
     },
     "scrum-ionchef": {
       "apiKey": "<set-me>",
       "cdnHost": "cdn.pendo-ionchef.pendo-dev.com",
       "region": "io",
       "dataHost": "",
-      "contentHost": ""
+      "contentHost": "",
+      "agentId": ""
     }
   }
 }

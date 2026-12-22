@@ -1,7 +1,7 @@
 # Vercel setup
 
-**TL;DR:** check the Fireworks key and model with one curl, create the Vercel project on
-`apps/all`, then run the two post-deploy checks.
+**TL;DR:** check the Fireworks key and model with one curl, cap spend, create the Vercel project on
+`apps/all`, rate-limit `/api/chat`, then run the post-deploy checks.
 
 ## 1. Check the key and model
 
@@ -22,9 +22,14 @@ curl -s https://api.fireworks.ai/inference/v1/chat/completions \
 | 401 or 403 | The key is wrong or is not accepted by `api.fireworks.ai`. Make a new one. |
 | 400 naming `reasoning_effort` | Change `ASSISTANT_EFFORT` in `app/src/features/assistant/contract/model.ts`, then run `node scripts/materialize.mjs`. |
 
-## 2. Create the Vercel project
+## 2. Cap the spend
 
-Import `daniel-pendo/tally`, then set:
+`/api/chat` is public and has no auth (Deployment Protection is off by design), so anyone with the
+URL can spend on your key. **Before the first deploy**, set a Fireworks spend limit for the key.
+
+## 3. Create the Vercel project
+
+Import `daniel-pendo/tally` and set the values below before you press Deploy:
 
 | Setting | Value |
 |---|---|
@@ -43,7 +48,11 @@ Environment variables, for **Production, Preview and Development**:
 Redeploy after changing a variable. With `ASSISTANT_MODEL_ID` set, the `prompt` analytics event
 still reports the default id; `agent_response` reports the model actually used.
 
-## 3. Check the deployment
+Then, under the project's **Firewall**, add a rule: request path equals `/api/chat`, action rate
+limit, keyed by IP. 20 requests per 60 seconds is a starting point. Publish the rule. The project
+has to exist first, so do this before you share the URL.
+
+## 4. Check the deployment
 
 ```sh
 curl -sI https://<deployment>/
@@ -58,3 +67,9 @@ Then open the app, send the assistant one message, and confirm the reply streams
 | "The assistant isn't set up yet." | `FIREWORKS_API_KEY` is missing in that environment. |
 | "The assistant could not answer. Try again." | Fireworks rejected the call, often a wrong model id. See the function logs for `api/chat`. |
 | "The assistant has reached its usage limit." | Spend limit, or a 429 with no `retry-after` header (which can also be a plain rate limit). |
+
+## Rotate the key
+
+1. `nexus login`, then generate a new token.
+2. Update `FIREWORKS_API_KEY` in the Vercel project's environment variables.
+3. Redeploy.

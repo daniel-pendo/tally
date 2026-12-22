@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 const EXCLUDED = new Set(["node_modules", "dist"]);
 const ALL = "all";
+// Env names become folders under apps/ that are deleted and rewritten.
+const ENV_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const FANOUT_BOOT = fileURLToPath(new URL("./fanout/pendo-boot.ts", import.meta.url));
 // The inline <script> holding the Pendo snippet, which apps/all must not have.
 const SNIPPET = /[ \t]*<script>(?:(?!<\/script>)[\s\S])*?__PENDO_API_KEY__[\s\S]*?<\/script>\n?/;
@@ -57,12 +59,13 @@ function writeFanout(rootDir, envs) {
 
   cpSync(FANOUT_BOOT, join(out, "src/lib/pendo-boot.ts"));
 
-  const pendoEnvs = envs.map(({ apiKey, cdnHost, region, dataHost, contentHost }) => ({
+  const pendoEnvs = envs.map(({ apiKey, cdnHost, region, dataHost, contentHost, agentId }) => ({
     apiKey,
     env: region || "io",
     dataHost: dataHost || "",
     // The web SDK downloads each app's config.json from here.
     contentHost: contentHost || cdnHost,
+    agentId: agentId || "",
   }));
   writeFileSync(
     join(out, "src/lib/pendo-envs.generated.ts"),
@@ -79,6 +82,12 @@ export function materialize(rootDir) {
 
   if (ALL in envs) {
     throw new Error(`envs.json: "${ALL}" is reserved for the fan-out folder`);
+  }
+
+  // Checked before anything is removed or written.
+  const invalid = Object.keys(envs).find((name) => !ENV_NAME.test(name));
+  if (invalid !== undefined) {
+    throw new Error(`envs.json: env name "${invalid}" must match ${ENV_NAME}`);
   }
 
   for (const [name, env] of Object.entries(envs)) {

@@ -43,6 +43,39 @@ describe("createPendoRouter", () => {
     }
   });
 
+  it("gives each agent its own env's agentId and leaves other props alone", () => {
+    const agents = [spyAgent(), spyAgent()];
+    const router = createPendoRouter(agents, 2, ["dev-agent", "scrum-agent"]);
+
+    router.trackAgent("prompt", { agentId: "passed", content: "hi" }, { extra: 1 });
+    router.track("assistant_error", { agentId: "passed", code: "x" });
+    router.track("goal_created", { amount: 5 });
+
+    for (const [index, agentId] of ["dev-agent", "scrum-agent"].entries()) {
+      expect(agents[index].trackAgent).toHaveBeenCalledExactlyOnceWith(
+        "prompt",
+        { agentId, content: "hi" },
+        { extra: 1 },
+      );
+      expect(agents[index].track.mock.calls).toEqual([
+        ["assistant_error", { agentId, code: "x" }],
+        ["goal_created", { amount: 5 }],
+      ]);
+    }
+  });
+
+  it("keeps the passed agentId for an env that has none", () => {
+    const agents = [spyAgent(), spyAgent()];
+    const router = createPendoRouter(agents, 2, ["", "scrum-agent"]);
+
+    router.trackAgent("prompt", { agentId: "passed" });
+    router.track("assistant_error", { agentId: "passed" });
+
+    expect(agents[0].trackAgent).toHaveBeenCalledExactlyOnceWith("prompt", { agentId: "passed" }, undefined);
+    expect(agents[0].track).toHaveBeenCalledExactlyOnceWith("assistant_error", { agentId: "passed" });
+    expect(agents[1].track).toHaveBeenCalledExactlyOnceWith("assistant_error", { agentId: "scrum-agent" });
+  });
+
   it("a failing agent does not stop the others", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const failing = spyAgent();

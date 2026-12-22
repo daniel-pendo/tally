@@ -86,14 +86,14 @@ const generatedEnvs = (root) => {
 };
 
 test("materialize writes apps/all with PENDO_ENVS for every env and no snippet", (t) => {
-  const custom = { ...IONCHEF, region: "eu", dataHost: "data.example.com", contentHost: "content.example.com" };
+  const custom = { ...IONCHEF, agentId: "ionchef-agent", region: "eu", dataHost: "data.example.com", contentHost: "content.example.com" };
   const root = fixture(t, { dev: DEV, "scrum-ionchef": custom });
   materialize(root);
 
   assert.deepEqual(generatedEnvs(root), [
     // contentHost is where the web SDK downloads config.json from, so it defaults to the CDN.
-    { apiKey: DEV.apiKey, env: "io", dataHost: "", contentHost: DEV.cdnHost },
-    { apiKey: custom.apiKey, env: "eu", dataHost: "data.example.com", contentHost: "content.example.com" },
+    { apiKey: DEV.apiKey, env: "io", dataHost: "", contentHost: DEV.cdnHost, agentId: "" },
+    { apiKey: custom.apiKey, env: "eu", dataHost: "data.example.com", contentHost: "content.example.com", agentId: "ionchef-agent" },
   ]);
   const html = read(root, "apps/all/index.html");
   assert.ok(!html.includes("pendo.js"));
@@ -118,6 +118,15 @@ test("throws when the snippet cannot be found to remove from apps/all", (t) => {
 test("rejects an env named all, which is the fan-out folder", (t) => {
   const root = fixture(t, { all: DEV });
   assert.throws(() => materialize(root), /reserved/);
+});
+
+test("rejects an env name that is not a plain folder name, before writing anything", (t) => {
+  for (const name of ["..", ".", "../app", "a/b", "Dev", "-dev", ""]) {
+    const root = fixture(t, { dev: DEV, [name]: IONCHEF });
+    assert.throws(() => materialize(root), /env name/, name);
+    assert.ok(!existsSync(join(root, "apps")), name);
+    assert.ok(existsSync(join(root, "app/index.html")), name);
+  }
 });
 
 test("validateEnv rejects missing cdnHost", () => {

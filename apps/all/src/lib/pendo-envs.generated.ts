@@ -4,6 +4,7 @@ export const PENDO_ENVS = [
     "apiKey": "5b81f2bb-e7bb-4070-8618-ac0dc1d8c185",
     "env": "io",
     "dataHost": "",
-    "contentHost": "cdn.pendo-dev.pendo-dev.com"
+    "contentHost": "cdn.pendo-dev.pendo-dev.com",
+    "agentId": ""
   }
 ];

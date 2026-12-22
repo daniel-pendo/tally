@@ -10,6 +10,11 @@ Two rules:
 
 ## One-time setup
 
+**The `dev` key in `envs.json` (`5b81f2bb-e7bb-4070-8618-ac0dc1d8c185`) is the reference app's,
+not yours.** Unless you mean to share that app, replace it with your own dev Pendo app key, and set
+the `dev` `agentId` from that same app ([Register the key](#1-register-the-key), then
+[generate and push](#2-generate-commit-push)) before you set `APP_URL` or connect `dev`.
+
 1. Check the Fireworks key and create the Vercel project: [vercel-setup.md](vercel-setup.md).
    `FIREWORKS_API_KEY` goes in Vercel only. The usage bot workflow needs no token.
 2. Point the bot at the deployment:
@@ -37,7 +42,11 @@ at sign-in, before any repo is connected.
 
 Fill the env's entry in `envs.json`: `apiKey`, `cdnHost`, `region`, and `dataHost` / `contentHost`
 if the env needs them (empty means the default). Pendo install keys are public; commit no other
-kind of key. `dev` is already filled in.
+kind of key. `dev` is filled in with the reference app's key, so replace it too.
+
+In that env's Pendo app, create or copy the agent id and put it in the env's `agentId` in
+`envs.json`. Pendo drops the assistant's events when the id belongs to another app. An empty
+`agentId` sends the reference app's id, from `app/src/lib/analytics.ts`.
 
 ### 2. Generate, commit, push
 
@@ -50,12 +59,15 @@ git push
 ```
 
 The push redeploys `apps/all`, which now sends to the new env too. Then update the bot's expected
-hosts, comma-separated, one per configured env:
+hosts, comma-separated. List only the envs that have a real key in `envs.json`; this is the
+`dev`-only value:
 
 ```sh
 gh variable set BOT_PENDO_HOSTS --repo daniel-pendo/tally \
-  --body "pendo-dev.pendo-dev.com,pendo-ionchef.pendo-dev.com"
+  --body "pendo-dev.pendo-dev.com"
 ```
+
+Once `scrum-ionchef` is configured too, append `,pendo-ionchef.pendo-dev.com`.
 
 ### 3. Connect in Novus
 
@@ -89,6 +101,9 @@ data-quality warning. The run still passes, so a green check alone proves nothin
 
 Do this **before the next `node scripts/materialize.mjs`**, which deletes and rewrites every
 `apps/<env>/` and would silently drop the merged change.
+
+Merge Novus PRs with **merge** or **squash**, not rebase-and-merge: the diff below takes
+`<merge-sha>^1`, which after a rebase merge covers only the PR's last commit.
 
 ```sh
 git pull

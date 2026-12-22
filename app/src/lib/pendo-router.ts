@@ -19,12 +19,25 @@ export interface PendoAgent {
 export type PendoRouter = PendoSDK &
   Pick<PendoAgent, "isReady" | "getVisitorId" | "getAccountId"> & { agentCount: number };
 
-/** `expected` is how many agents should have started; with fewer the router never reports ready. */
-export function createPendoRouter(agents: PendoAgent[], expected = agents.length): PendoRouter {
-  const fanOut = (method: string, call: (agent: PendoAgent) => void) => {
-    for (const agent of agents) {
+// Pendo drops agent events whose agentId is not one of the app's own agents, and
+// each env is a different app. An empty id keeps the caller's.
+function withAgentId(props: Record<string, unknown>, agentId: string | undefined) {
+  return agentId && "agentId" in props ? { ...props, agentId } : props;
+}
+
+/**
+ * `expected` is how many agents should have started; with fewer the router never reports ready.
+ * `agentIds[i]` is the Pendo agent id in the app that `agents[i]` reports to.
+ */
+export function createPendoRouter(
+  agents: PendoAgent[],
+  expected = agents.length,
+  agentIds: string[] = [],
+): PendoRouter {
+  const fanOut = (method: string, call: (agent: PendoAgent, agentId: string | undefined) => void) => {
+    for (const [index, agent] of agents.entries()) {
       try {
-        call(agent);
+        call(agent, agentIds[index]);
       } catch (error) {
         console.warn(`Pendo ${method} failed for one agent`, error);
       }
@@ -47,9 +60,12 @@ export function createPendoRouter(agents: PendoAgent[], expected = agents.length
     identify: (o) => fanOut("identify", (agent) => agent.identify(o)),
     updateOptions: (o) => fanOut("updateOptions", (agent) => agent.updateOptions(o)),
     clearSession: () => fanOut("clearSession", (agent) => agent.clearSession()),
-    track: (name, props) => fanOut("track", (agent) => agent.track(name, props)),
+    track: (name, props) =>
+      fanOut("track", (agent, agentId) => agent.track(name, props && withAgentId(props, agentId))),
     trackAgent: (type, props, eventProps) =>
-      fanOut("trackAgent", (agent) => agent.trackAgent(type, props, eventProps)),
+      fanOut("trackAgent", (agent, agentId) =>
+        agent.trackAgent(type, withAgentId(props, agentId), eventProps),
+      ),
     pageLoad: () => fanOut("pageLoad", (agent) => agent.pageLoad()),
   };
 }

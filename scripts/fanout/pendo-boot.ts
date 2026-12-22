@@ -3,7 +3,7 @@
 // calls to all of them.
 import { initialize } from "@pendo/web-sdk";
 import { PENDO_ENVS } from "./pendo-envs.generated";
-import { createPendoRouter, registerGlobalPendo, type PendoAgent } from "./pendo-router";
+import { startFanout } from "./pendo-fanout";
 
 function startAgent({ apiKey, env, dataHost, contentHost }: (typeof PENDO_ENVS)[number], index: number) {
   return initialize({
@@ -18,12 +18,6 @@ function startAgent({ apiKey, env, dataHost, contentHost }: (typeof PENDO_ENVS)[
   });
 }
 
-export async function bootPendo(): Promise<void> {
-  const results = await Promise.allSettled(PENDO_ENVS.map(startAgent));
-  const agents: PendoAgent[] = [];
-  results.forEach((result, index) => {
-    if (result.status === "fulfilled") agents.push(result.value);
-    else console.warn(`Pendo agent for ${PENDO_ENVS[index].contentHost} failed to start`, result.reason);
-  });
-  registerGlobalPendo(createPendoRouter(agents, PENDO_ENVS.length));
+export function bootPendo(): Promise<void> {
+  return startFanout(PENDO_ENVS, startAgent);
 }
