@@ -1,0 +1,10 @@
+node_modules
+dist
+.vercel
+bot/failures
+*.log
+*.local
+.env
+.env*.local
+.DS_Store
+.superpowers/
