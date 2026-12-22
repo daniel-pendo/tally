@@ -1237,7 +1237,7 @@ check("the run turn cap announces its last slot, then refuses; only an action th
 });
 
 check("only Pendo event beacons are counted (RF5)", () => {
-  const key = "5b81f2bb-e7bb-4070-8618-ac0dc1d8c185";
+  const key = "11111111-1111-1111-1111-111111111111";
   const cases: [string, boolean][] = [
     [`https://data.pendo-dev.pendo-dev.com/data/ptm.gif/${key}?v=2.346.0&ct=1`, true],
     [`https://app.pendo.io/data/ptm.gif/${key}`, true],
@@ -1245,8 +1245,8 @@ check("only Pendo event beacons are counted (RF5)", () => {
     [`https://data.pendo-dev.pendo-dev.com/data/recordingconf/${key}`, false],
     [`https://data.pendo-dev.pendo-dev.com/data/rec/${key}`, false],
     [`https://cdn.pendo-dev.pendo-dev.com/agent/static/${key}/pendo.js`, false],
-    [`https://expense-tracker-data-gen.vercel.app/data/ptm.gif/${key}`, false],
-    ["https://expense-tracker-data-gen.vercel.app/api/chat", false],
+    [`https://tally.vercel.app/data/ptm.gif/${key}`, false],
+    ["https://tally.vercel.app/api/chat", false],
     ["data:image/gif;base64,R0lGOD", false],
   ];
   for (const [url, wanted] of cases) assert.strictEqual(isPendoBeacon(url), wanted, url);

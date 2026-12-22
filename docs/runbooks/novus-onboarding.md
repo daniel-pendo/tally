@@ -1,7 +1,9 @@
 # Novus onboarding, per env
 
-**TL;DR:** finish the one-time setup, then for each env: register its key, connect the repo with
-the app scoped to `apps/<env>/`, and check that the bot reports beacons for its host.
+**TL;DR:** finish the one-time setup, then for each env: connect the repo with the app scoped to
+`apps/<env>/`, let Novus install its snippet on the first connect (or skip that PR by putting the
+key in `envs.json` first), port the key into `envs.json`, and check that the bot reports beacons
+for its host.
 
 Two rules:
 
@@ -9,11 +11,6 @@ Two rules:
 - Never click "confirm overwrite" in Novus. A correctly scoped env never needs it.
 
 ## One-time setup
-
-**The `dev` key in `envs.json` (`5b81f2bb-e7bb-4070-8618-ac0dc1d8c185`) is the reference app's,
-not yours.** Unless you mean to share that app, replace it with your own dev Pendo app key, and set
-the `dev` `agentId` from that same app ([Register the key](#1-register-the-key), then
-[generate and push](#2-generate-commit-push)) before you set `APP_URL` or connect `dev`.
 
 1. Check the Fireworks key and create the Vercel project: [vercel-setup.md](vercel-setup.md).
    `FIREWORKS_API_KEY` goes in Vercel only. The usage bot workflow needs no token.
@@ -35,32 +32,43 @@ the `dev` `agentId` from that same app ([Register the key](#1-register-the-key),
 | `dev` | `apps/dev/` | `novus-by-pendo-dev` | `pendo-dev.pendo-dev.com` |
 | `scrum-ionchef` | `apps/scrum-ionchef/` | `novus-by-pendo-ionchef` | `pendo-ionchef.pendo-dev.com` |
 
-### 1. Register the key
+`envs.json` ships with every env's `apiKey` as `<set-me>`, and an unset env is generated as a
+keyless `apps/<env>/` — the folder exists, with no Pendo snippet. So the first connect is a normal
+Novus install.
 
-Sign in to that env's Novus and create or pick the subscription and Pendo app. The app key exists
-at sign-in, before any repo is connected.
+### 1. Connect in Novus
 
-Fill the env's entry in `envs.json`: `apiKey`, `cdnHost`, `region`, and `dataHost` / `contentHost`
-if the env needs them (empty means the default). Pendo install keys are public; commit no other
-kind of key. `dev` is filled in with the reference app's key, so replace it too.
+1. In that env's Novus, connect `daniel-pendo/tally` with the app scoped to `apps/<env>/`.
+2. Install that env's GitHub App on the `daniel-pendo` account, limited to this repo.
 
-In that env's Pendo app, create or copy the agent id and put it in the env's `agentId` in
-`envs.json`. Pendo drops the assistant's events when the id belongs to another app. An empty
-`agentId` sends the reference app's id, from `app/src/lib/analytics.ts`.
+The setup scan sees only `apps/<env>/` and finds no install, so Novus opens an install PR that adds
+the snippet with that env's key to `apps/<env>/index.html`. Merge it with **merge** or **squash**,
+not rebase-and-merge (see [Porting](#porting-a-novus-pr-back-to-app)).
 
-### 2. Generate, commit, push
+If you already have the env's key and agent id (both exist in the env's Pendo app at sign-in),
+skip that PR: fill `envs.json` and run [§2](#2-port-the-key-into-envsjson) **before** connecting.
+The scan then finds the env's own key and Novus shows "Novus is already installed" with no PR.
+
+### 2. Port the key into `envs.json`
+
+From the merged install PR's `apps/<env>/index.html` copy `apiKey` and `cdnHost`; from the env's
+Pendo app copy its `agentId`. Fill the env's entry in `envs.json`: `apiKey`, `cdnHost`, `region`,
+`dataHost` / `contentHost` if the env needs them (empty means the default), and `agentId`. Pendo
+install keys are public; commit no other kind of key. An empty `agentId` sends the reference app's
+id, from `app/src/lib/analytics.ts`.
 
 ```sh
 node scripts/materialize.mjs
 node --test scripts/materialize.test.mjs
 git add envs.json apps
-git commit -m "Add <env> env"
+git commit -m "Register <env> key"
 git push
 ```
 
-The push redeploys `apps/all`, which now sends to the new env too. Then update the bot's expected
-hosts, comma-separated. List only the envs that have a real key in `envs.json`; this is the
-`dev`-only value:
+`app/index.html` carries the same snippet Novus installs, byte for byte, so regenerating leaves the
+merged `apps/<env>/index.html` unchanged. The push redeploys `apps/all`, which now sends to the new
+env too. Then update the bot's expected hosts, comma-separated. List only the envs that have a real
+key in `envs.json`; this is the `dev`-only value:
 
 ```sh
 gh variable set BOT_PENDO_HOSTS --repo daniel-pendo/tally \
@@ -69,23 +77,18 @@ gh variable set BOT_PENDO_HOSTS --repo daniel-pendo/tally \
 
 Once `scrum-ionchef` is configured too, append `,pendo-ionchef.pendo-dev.com`.
 
-### 3. Connect in Novus
+### 3. Confirm the self-overwrite no-op
 
-1. In that env's Novus, connect `daniel-pendo/tally` with the app scoped to `apps/<env>/`.
-2. Install that env's GitHub App on the `daniel-pendo` account, limited to this repo.
-
-### 4. Confirm the self-overwrite no-op
-
-The setup scan sees only `apps/<env>/`, so it finds the SDK already installed with this env's own
-key.
+From here on the setup scan sees only `apps/<env>/`, and it finds the SDK already installed with
+this env's own key.
 
 | Novus shows | Do |
 |---|---|
-| No install PR | Nothing. This is the expected result. |
+| No install PR | Nothing. This is the expected result on any re-run. |
 | An install PR or an overwrite prompt | Stop, do not confirm. Check the app scope, and that `apps/<env>/index.html` holds this env's key. |
 | A track-events PR | It is key-free and safe to merge. Then port it back, below. |
 
-### 5. Confirm data
+### 4. Confirm data
 
 Run the bot (`gh workflow run usage-bot.yml --repo daniel-pendo/tally -f sessions=1`) and read the
 summary at the end of the "Run usage bot" log:
@@ -115,4 +118,5 @@ git commit -m "Port <env> Novus PR back to app"
 git push
 ```
 
-If the PR touched the Pendo snippet in `index.html`, stop: `app/` keeps placeholders there.
+If the PR touched the Pendo snippet in `index.html`, do not port it: `app/` keeps placeholders
+there. Copy its key and host into `envs.json` instead (§2).

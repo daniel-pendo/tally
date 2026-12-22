@@ -47,15 +47,21 @@ function copyApp(rootDir, name) {
   return out;
 }
 
-function writeFanout(rootDir, envs) {
-  const out = copyApp(rootDir, ALL);
-
+// Removes the inline Pendo snippet from a copied index.html. Used for apps/all
+// and for envs that have no key yet: with no snippet, Novus's setup scan finds
+// no existing install and installs the env's own key when the env connects.
+function stripSnippet(out) {
   const indexPath = join(out, "index.html");
   const html = readFileSync(indexPath, "utf8");
   if (!SNIPPET.test(html)) {
-    throw new Error("app/index.html: could not find the Pendo snippet to remove for apps/all");
+    throw new Error("app/index.html: could not find the Pendo snippet to remove");
   }
   writeFileSync(indexPath, html.replace(SNIPPET, ""));
+}
+
+function writeFanout(rootDir, envs) {
+  const out = copyApp(rootDir, ALL);
+  stripSnippet(out);
 
   cpSync(FANOUT_BOOT, join(out, "src/lib/pendo-boot.ts"));
 
@@ -91,13 +97,16 @@ export function materialize(rootDir) {
   }
 
   for (const [name, env] of Object.entries(envs)) {
+    const out = copyApp(rootDir, name);
+
     if (isUnset(env)) {
-      console.log(`Skipping ${name}: set its apiKey in envs.json`);
+      // The folder exists so a Novus app can be scoped to it; it carries no key.
+      stripSnippet(out);
+      assertNoPlaceholders(out);
+      written.push(name);
       continue;
     }
     validateEnv(name, env);
-
-    const out = copyApp(rootDir, name);
 
     const indexPath = join(out, "index.html");
     const html = readFileSync(indexPath, "utf8")
@@ -110,10 +119,8 @@ export function materialize(rootDir) {
     configured.push(env);
   }
 
-  if (configured.length > 0) {
-    writeFanout(rootDir, configured);
-    written.push(ALL);
-  }
+  writeFanout(rootDir, configured);
+  written.push(ALL);
 
   return written;
 }

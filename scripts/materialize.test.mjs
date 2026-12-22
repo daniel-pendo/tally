@@ -46,11 +46,22 @@ test("writes one folder per env with its own key and no placeholder", (t) => {
   }
 });
 
-test("skips envs with placeholder keys", (t) => {
+test("writes an env with a placeholder key as a keyless folder, for Novus to install", (t) => {
   const root = fixture(t, { dev: DEV, "scrum-ionchef": env("<set-me>", IONCHEF.cdnHost) });
-  assert.deepEqual(materialize(root), ["dev", "all"]);
-  assert.ok(!existsSync(join(root, "apps/scrum-ionchef")));
+  assert.deepEqual(materialize(root), ["dev", "scrum-ionchef", "all"]);
+  const html = read(root, "apps/scrum-ionchef/index.html");
+  assert.ok(html.includes('src="/src/main.tsx"'));
+  assert.ok(!html.includes("pendo.js"));
+  assert.ok(!html.includes(DEV.apiKey));
+  assert.ok(!html.includes("__PENDO_"));
   assert.ok(!read(root, "apps/all/src/lib/pendo-envs.generated.ts").includes("<set-me>"));
+});
+
+test("writes apps/all with no envs when every env is unset", (t) => {
+  const root = fixture(t, { dev: env("<set-me>", DEV.cdnHost) });
+  assert.deepEqual(materialize(root), ["dev", "all"]);
+  assert.deepEqual(generatedEnvs(root), []);
+  assert.ok(!read(root, "apps/all/index.html").includes("pendo.js"));
 });
 
 test("removes stale files on regenerate", (t) => {
