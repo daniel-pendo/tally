@@ -8,7 +8,10 @@ for its host.
 Two rules:
 
 - Never connect `apps/all/` to a Novus env. It holds every env's key.
-- Never click "confirm overwrite" in Novus. A correctly scoped env never needs it.
+- The pre-flight "Existing Novus installation detected" dialog is expected on every connect: that
+  check scans the whole repository, not the app's folder, so it finds the Pendo calls in `app/`
+  and in every other env folder. Clicking **Replace & continue** there is safe — it only confirms.
+  The install step itself is scoped to `apps/<env>/`, and that is where a wrong scope would show.
 
 ## One-time setup
 
@@ -41,9 +44,12 @@ Novus install.
 1. In that env's Novus, connect `daniel-pendo/tally` with the app scoped to `apps/<env>/`.
 2. Install that env's GitHub App on the `daniel-pendo` account, limited to this repo.
 
-The setup scan sees only `apps/<env>/` and finds no install, so Novus opens an install PR that adds
-the snippet with that env's key to `apps/<env>/index.html`. Merge it with **merge** or **squash**,
-not rebase-and-merge (see [Porting](#porting-a-novus-pr-back-to-app)).
+Expect the pre-flight "Existing Novus installation detected" dialog — the whole-repo check sees
+Pendo code in `app/` and the other env folders. Click **Replace & continue**. The setup scan itself
+sees only `apps/<env>/` and finds no install, so Novus opens an install PR that adds the snippet
+with that env's key to `apps/<env>/index.html`. Check the PR touches only `apps/<env>/`, then merge
+it with **merge** or **squash**, not rebase-and-merge (see
+[Porting](#porting-a-novus-pr-back-to-app)).
 
 If you already have the env's key and agent id (both exist in the env's Pendo app at sign-in),
 skip that PR: fill `envs.json` and run [§2](#2-port-the-key-into-envsjson) **before** connecting.
@@ -84,8 +90,10 @@ this env's own key.
 
 | Novus shows | Do |
 |---|---|
+| The pre-flight overwrite dialog | Expected on every connect; click Replace & continue. |
 | No install PR | Nothing. This is the expected result on any re-run. |
-| An install PR or an overwrite prompt | Stop, do not confirm. Check the app scope, and that `apps/<env>/index.html` holds this env's key. |
+| An install PR editing `apps/<env>/index.html` when it already holds this env's key | Stop and do not merge. Check the app scope. |
+| An install PR editing anything outside `apps/<env>/` | Stop and do not merge. The app scope is wrong. |
 | A track-events PR | It is key-free and safe to merge. Then port it back, below. |
 
 ### 4. Confirm data
