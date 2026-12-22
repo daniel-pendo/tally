@@ -3,6 +3,19 @@
 A React expense tracker under `app/`, plus a Playwright bot under `bot/` that
 drives the deployed app to generate realistic Pendo analytics data.
 
+## Paths
+
+| Path | What it is |
+|---|---|
+| `app/` | The canonical app. Make app changes here. Its Pendo key and host are placeholders. |
+| `apps/<env>/`, `apps/all/` | **Generated** from `app/` + `envs.json`. Never hand-edit; run `node scripts/materialize.mjs` and commit the result. |
+| `scripts/fanout/` | Source of the `apps/all/`-only Pendo boot |
+| `bot/` | Usage bot, run by `.github/workflows/usage-bot.yml` |
+| `docs/runbooks/` | Vercel setup and per-env Novus onboarding |
+
+A change merged straight into `apps/<env>/` (a Novus PR) is lost at the next materialize unless it
+is ported to `app/` first: see `docs/runbooks/novus-onboarding.md`.
+
 ## After changing the app, check the bot
 
 The bot finds elements by their visible text and accessible roles, so **almost
@@ -29,7 +42,9 @@ globally; if a future app type pulls in a real DOM type, add
 `"lib": ["ES2022", "DOM"]` to `bot/tsconfig.json`.
 
 So: after any change under `app/src/`, check whether `bot/` has fallen behind,
-and update the bot and `docs/reference/ui-map.md` to match.
+and update the bot and `docs/reference/ui-map.md` to match. Then run
+`node scripts/materialize.mjs`: the bot drives the deployed `apps/all/`, not
+`app/`, so a change that is not regenerated never reaches it.
 
 This applies to new features too, not only to changed selectors. A feature the
 bot never touches shows up as a dead feature in the analytics.

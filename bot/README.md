@@ -20,15 +20,19 @@ enforces that.
 
 Do these in order.
 
-1. Start the app's dev server, from `app/` (not from `bot/`):
+1. From the repo root, generate the env folders, then start the dev env's dev
+   server:
 
    ```
-   cd app
-   npm install
+   node scripts/materialize.mjs
+   cd apps/dev
+   npm ci
    npm run dev
    ```
 
-   This serves the app at `http://localhost:5173`. Leave it running.
+   This serves the app at `http://localhost:5173`. Leave it running. Don't use
+   `app/`: its Pendo key is a placeholder, so no Pendo loads. Run `npm ci` again
+   after re-materializing, which rewrites the folder.
 
 2. In a second terminal, install the bot's own dependencies, from `bot/`:
 
@@ -46,17 +50,13 @@ Do these in order.
 4. Run the bot, watching it work in a real browser window:
 
    ```
-   BOT_SESSIONS=3 HEADLESS=false npm run run
+   BOT_PENDO_HOSTS=pendo-dev.pendo-dev.com BOT_SESSIONS=3 HEADLESS=false npm run run
    ```
 
    `BOT_SESSIONS=3` runs up to 3 sessions instead of however many the
    traffic curve would plan for the current hour (up to, because the show-up
    gate can leave a slot with nobody to fill it). `HEADLESS=false` opens a
    visible Chromium window per session instead of running invisibly.
-
-All four steps above were run against a live dev server while writing this
-doc, and completed with 3/3 sessions succeeding, 27 actions performed, 0
-failures.
 
 To just see what a run *would* do without opening a browser at all, use
 `BOT_DRY_RUN=true` instead of `HEADLESS=false`. This prints the session plan
@@ -73,10 +73,11 @@ These control one run. Set them before `npm run run`.
 | `HEADLESS` | Set to the exact string `false` to see the browser. Any other value (including leaving it unset) keeps it headless. | headless (true) |
 | `BOT_NOW` | An ISO timestamp. Overrides "now" for planning, so you can test what a specific hour/day would plan. Must parse as a valid date, or the bot exits with an error. | the real current time |
 | `BOT_SESSIONS` | A whole number, 0 or more. Overrides the total session count for this run — normally the traffic curve decides that. Sessions are still split across `IN`/`EU`/`US` in the same proportions the curve gives that hour. It is a **ceiling, not an exact count**: the show-up gate (below) can leave a region with nobody available, and those slots go unplanned. | unset — use the traffic curve |
+| `BOT_PENDO_HOSTS` | Comma-separated hosts that must each receive beacons; a quiet one is a data-quality warning. A single-env target such as `apps/dev` needs `pendo-dev.pendo-dev.com`, or the run warns about the quiet ionchef host. | `pendo-dev.pendo-dev.com,pendo-ionchef.pendo-dev.com` |
 | `BOT_DRY_RUN` | Set to the exact string `true` to print the planned sessions and exit 0 without launching a browser. | unset — a real run |
 
-Note: the GitHub Actions workflow only wires up `APP_URL`, `BOT_SESSIONS` and
-`BOT_DRY_RUN`. `HEADLESS` and `BOT_NOW` are local debugging knobs — the
+Note: the GitHub Actions workflow only wires up `APP_URL` and `BOT_PENDO_HOSTS`
+(repository variables), `BOT_SESSIONS` and `BOT_DRY_RUN`. `HEADLESS` and `BOT_NOW` are local debugging knobs — the
 workflow never sets them, so scheduled/remote runs are always headless and
 always use the real clock.
 
@@ -264,7 +265,9 @@ launch a real browser.
 ## Required setup: `APP_URL`
 
 The workflow does nothing sensible until `APP_URL` is set as a **repository
-variable** (not a secret — it's a public URL, not something to hide).
+variable** (not a secret — it's a public URL, not something to hide). Scheduled
+runs are skipped until it is; the rest of this section applies to manual and
+API-triggered runs. Set it to the `apps/all` deployment.
 
 What actually happens when it is not set: GitHub renders an unset
 `${{ vars.APP_URL }}` as the **empty string**, not as "undefined". `config.ts`
@@ -304,63 +307,15 @@ To change *how often* the whole plan runs, edit the `cron:` list in
 `.github/workflows/usage-bot.yml` (currently 8 runs/day, one per
 follow-the-sun peak).
 
-### The minutes arithmetic
+### Run time
 
-This repo is private, so GitHub Actions minutes are metered: **2,000 free
-minutes/month**. The formula:
+This repo is public, so Actions minutes on standard runners are free. The limit
+that matters is the job's `timeout-minutes: 20`.
 
-```
-monthly minutes = (runs per day) x (minutes per run) x 30
-```
-
-The current schedule is 8 runs/day → 240 runs/month. That means the ceiling
-on minutes per run, to stay inside the free tier, is:
-
-```
-2000 / 240 ≈ 8.3 minutes per run
-```
-
-We have not yet measured a real run's minutes in GitHub Actions — a local
-run against a dev server (see "Running it on your machine" above) isn't
-representative, because it skips checkout, `npm ci`, and (on a cache miss)
-the Chromium download, and it hits `localhost` instead of a real deployed
-URL over the network. To get the real number: after the workflow has run a
-few times, open the repo's **Actions** tab, click a run, and read the job's
-duration — or check **Settings → Billing → Usage** for total Actions
-minutes used, divided by the number of runs.
-
-Once you know that real number, two examples of what to do with it:
-
-- **If a run takes ~6 minutes:** 8 × 6 × 30 = 1,440 minutes/month — under
-  budget. You have room to add 2–3 more cron entries, or raise
-  `BASE_SESSIONS_PER_RUN`.
-- **If a run takes ~10 minutes:** 8 × 10 × 30 = 2,400 minutes/month — over
-  budget. Remove a cron entry, or lower `BASE_SESSIONS_PER_RUN`, until the
-  arithmetic fits.
-
-Measured (40 scheduled runs, 6–11 October 2026): 1.0–4.6 minutes per run,
-2.65 on average, so about 240 × 3 ≈ 750 billed minutes a month. Typing the
-assistant's prompts key by key adds roughly 2–7 seconds per turn (about 33
-characters on average at 60–220 ms each). Turns sent per `askAssistant`,
-after abandonment, are about 2.7 for power, 2.2 regular, 1.3 casual, 0.8
-explorer and 0.6 churning: longer chats for heavy users, fewer for the rest,
-so a weekday run sends about 15 turns, roughly one more than with the old
-fixed follow-up cap. Each extra turn is about 15 seconds (typing, reply,
-pause), spread over `MAX_CONCURRENCY` browsers, so expect roughly +0.2 to +1
-minute per run and about 850–1,000 billed minutes a month (each job rounds up
-to a whole minute). The ceiling is `ASSISTANT_TURNS_PER_RUN_MAX`: a run that
-sends all 60 turns adds about 2 minutes, about 1,300 minutes a month if every
-run did. If that ever binds, lower that cap or the `charDelayMs` ranges in
-`ARCHETYPE_STYLE` (`assistant-prompts.ts`).
-
-Also watch the job's `timeout-minutes: 20` ceiling in the workflow — raising
-`BASE_SESSIONS_PER_RUN` too far can make a single run too slow to finish
-inside that window, independent of the monthly budget.
-
-**Making the repo public removes the 2,000-minute cap entirely** — public
-repos get free Actions minutes with no metered limit on standard runners.
-That's a real lever if the free-tier budget becomes the binding constraint,
-not just a "raise the numbers" one.
+Measured on the reference app (40 scheduled runs, 6–11 October 2026): 1.0–4.6
+minutes per run, 2.65 on average. A run that sends all
+`ASSISTANT_TURNS_PER_RUN_MAX` turns adds about 2 minutes. Raising
+`BASE_SESSIONS_PER_RUN` too far can push a run past the 20-minute ceiling.
 
 ## Two GitHub cron caveats
 
