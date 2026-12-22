@@ -201,7 +201,7 @@ export class AssistantController {
           conversationId: chat.id,
           messageId: message.id,
           content,
-          modelUsed: ASSISTANT_MODEL_ID,
+          modelUsed: message.metadata?.model ?? ASSISTANT_MODEL_ID,
           toolsUsed,
         });
       },

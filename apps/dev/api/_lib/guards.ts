@@ -1,8 +1,14 @@
 import { ASSISTANT_LIMITS } from "../../src/features/assistant/contract/limits.js";
+import { ASSISTANT_MODEL_ID } from "../../src/features/assistant/contract/model.js";
 import { isToolName } from "../../src/features/assistant/contract/tool-names.js";
 
-export function resolveApiKey(raw: string | undefined): string | null {
+export function resolveApiKey(env: Record<string, string | undefined>): string | null {
+  const raw = env.FIREWORKS_API_KEY;
   return raw === undefined || raw.trim() === "" ? null : raw;
+}
+
+export function resolveModelId(env: Record<string, string | undefined>): string {
+  return env.ASSISTANT_MODEL_ID?.trim() || ASSISTANT_MODEL_ID;
 }
 
 export function utf8ByteLength(text: string): number {

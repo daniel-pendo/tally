@@ -1,4 +1,4 @@
-import { createAnthropic, type AnthropicProviderOptions } from "@ai-sdk/anthropic";
+import { createOpenAICompatible, type OpenAICompatibleLanguageModelChatOptions } from "@ai-sdk/openai-compatible";
 import {
   convertToModelMessages,
   createUIMessageStreamResponse,
@@ -19,17 +19,19 @@ import {
   type ServerErrorCode,
 } from "../src/features/assistant/contract/errors.js";
 import { ASSISTANT_LIMITS } from "../src/features/assistant/contract/limits.js";
-import {
-  ASSISTANT_EFFORT,
-  ASSISTANT_MAX_OUTPUT_TOKENS,
-  ASSISTANT_MODEL_ID,
-} from "../src/features/assistant/contract/model.js";
+import { ASSISTANT_EFFORT, ASSISTANT_MAX_OUTPUT_TOKENS } from "../src/features/assistant/contract/model.js";
 import { ASSISTANT_PROMPT_VERSION, buildSystemPrompt } from "../src/features/assistant/contract/prompt.js";
 import { chatRequestSchema } from "../src/features/assistant/contract/request.js";
 import { TOOL_DESCRIPTIONS, TOOL_INPUT_SCHEMAS } from "../src/features/assistant/contract/tools.js";
 import type { ToolName } from "../src/features/assistant/contract/tool-names.js";
 import type { AssistantMessageMetadata } from "../src/features/assistant/contract/types.js";
-import { dropUnfinishedUnknownToolParts, resolveApiKey, userTextTooLong, utf8ByteLength } from "./_lib/guards.js";
+import {
+  dropUnfinishedUnknownToolParts,
+  resolveApiKey,
+  resolveModelId,
+  userTextTooLong,
+  utf8ByteLength,
+} from "./_lib/guards.js";
 
 // No execute: every tool runs in the browser against IndexedDB.
 const tools = {
@@ -146,27 +148,36 @@ export async function POST(request: Request): Promise<Response> {
     return errorResponse("bad_request", requestId);
   }
 
-  const apiKey = resolveApiKey(process.env.ANTHROPIC_API_KEY);
+  const apiKey = resolveApiKey(process.env);
   if (apiKey === null) {
-    log("not_configured", { requestId, missing: "ANTHROPIC_API_KEY" });
+    log("not_configured", { requestId, missing: "FIREWORKS_API_KEY" });
     return errorResponse("not_configured", requestId);
   }
 
   log("model_call", { requestId, messages: validated.data.length });
-  const anthropic = createAnthropic({ apiKey });
+  const fireworks = createOpenAICompatible({
+    name: "fireworks",
+    baseURL: "https://api.fireworks.ai/inference/v1",
+    apiKey,
+  });
+  const modelId = resolveModelId(process.env);
   const result = streamText({
-    model: anthropic(ASSISTANT_MODEL_ID),
+    model: fireworks(modelId),
     system: buildSystemPrompt(parsed.data.context),
     messages: modelMessages,
     tools,
     maxOutputTokens: ASSISTANT_MAX_OUTPUT_TOKENS,
     abortSignal: request.signal,
-    providerOptions: { anthropic: { effort: ASSISTANT_EFFORT } satisfies AnthropicProviderOptions },
+    providerOptions: {
+      fireworks: { reasoningEffort: ASSISTANT_EFFORT } satisfies OpenAICompatibleLanguageModelChatOptions,
+    },
     onError: ({ error }) => log("model_error", { requestId, code: classifyStreamError(error) }),
   });
   const chunks = result.toUIMessageStream<ServerMessage>({
+    // The UI never renders reasoning, and echoing it back would count against the request body limit.
+    sendReasoning: false,
     messageMetadata: ({ part }) =>
-      part.type === "start" ? { model: ASSISTANT_MODEL_ID, promptVersion: ASSISTANT_PROMPT_VERSION } : undefined,
+      part.type === "start" ? { model: modelId, promptVersion: ASSISTANT_PROMPT_VERSION } : undefined,
     onError: (error) => classifyStreamError(error),
   });
   return respondWhenStreamStarts(chunks, requestId);
