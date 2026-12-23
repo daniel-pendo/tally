@@ -131,7 +131,7 @@ export function TransactionsPage() {
     <AppLayout
       title="Transactions"
       actions={
-        <Button onClick={() => setShowForm(true)} size="sm">
+        <Button data-novus-id="transactions-open-the-add-transaction-dialog" onClick={() => setShowForm(true)} size="sm">
           <Plus data-icon="inline-start" />
           Add Transaction
         </Button>

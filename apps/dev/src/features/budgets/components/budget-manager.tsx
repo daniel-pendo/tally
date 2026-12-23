@@ -88,7 +88,7 @@ function BudgetRowForm({ category, currentLimit, currency, locale, onSave, onCle
           className="w-28 h-8 font-mono text-sm"
           aria-label={`Monthly budget for ${category.name}`}
         />
-        <Button size="sm" variant="outline" className="h-8" onClick={handleSave} disabled={isSaving || !isDirty || !isValid}>
+        <Button data-novus-id="settings-set-a-category-budget" size="sm" variant="outline" className="h-8" onClick={handleSave} disabled={isSaving || !isDirty || !isValid}>
           {isSaving ? <Loader2 className="size-3 animate-spin" /> : "Set"}
         </Button>
         {onClear && (
