@@ -296,13 +296,15 @@ export class AssistantController {
     const chat = this.snapshot.chat;
     await this.supersedePending();
     if (chat !== this.snapshot.chat) return;
+    // The prompt event and the chat message share one id, so a later retry of a prompt that got no reply points at it.
+    const messageId = crypto.randomUUID();
     trackAssistantEvent("prompt", {
       conversationId: chat.id,
-      messageId: `prompt-${crypto.randomUUID()}`,
+      messageId,
       content: text,
       modelUsed: ASSISTANT_MODEL_ID,
     });
-    await chat.sendMessage({ text });
+    await chat.sendMessage({ id: messageId, parts: [{ type: "text", text }] });
   }
 
   // Unconfirmed cards are dropped unwritten; tool results from the old chat land on that orphaned chat only.

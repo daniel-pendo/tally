@@ -38,7 +38,7 @@ export function Composer() {
         submit();
       }}
     >
-      <Textarea
+      <Textarea data-novus-id="global-type-an-assistant-message"
         ref={composerRef}
         aria-label="Message"
         value={text}
