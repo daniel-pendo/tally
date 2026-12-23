@@ -175,7 +175,7 @@ export function TransactionForm({
       {attachments && <AttachmentManager manager={attachments} />}
 
       <div className="flex gap-2 justify-end pt-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button data-novus-id="transactions-cancel-transaction-form" type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
         <Button type="submit" disabled={isSubmitting}>

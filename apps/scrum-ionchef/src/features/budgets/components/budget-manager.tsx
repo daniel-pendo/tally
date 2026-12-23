@@ -78,7 +78,7 @@ function BudgetRowForm({ category, currentLimit, currency, locale, onSave, onCle
         )}
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
-        <Input
+        <Input data-novus-id="settings-enter-a-monthly-category-budget"
           type="number"
           step="0.01"
           min="0.01"
@@ -92,7 +92,7 @@ function BudgetRowForm({ category, currentLimit, currency, locale, onSave, onCle
           {isSaving ? <Loader2 className="size-3 animate-spin" /> : "Set"}
         </Button>
         {onClear && (
-          <Button
+          <Button data-novus-id="settings-clear-a-category-budget"
             size="icon"
             variant="ghost"
             className="size-8 text-destructive hover:text-destructive"
