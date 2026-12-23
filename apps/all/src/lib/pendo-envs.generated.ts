@@ -6,5 +6,12 @@ export const PENDO_ENVS = [
     "dataHost": "",
     "contentHost": "cdn.pendo-dev.pendo-dev.com",
     "agentId": "8SRJl524kh5whWEzO5Wu-bixfmE"
+  },
+  {
+    "apiKey": "12ab398f-0cdc-4419-b7df-29a8339d124c",
+    "env": "io",
+    "dataHost": "",
+    "contentHost": "cdn.pendo-ionchef.pendo-dev.com",
+    "agentId": ""
   }
 ];
