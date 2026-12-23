@@ -88,6 +88,22 @@ export function trackAssistantEvent(type: "prompt" | "agent_response", props: Ag
   });
 }
 
+/** The only reaction values Pendo counts; anything else never reaches its feedback counts. */
+export type AssistantReaction = "positive" | "negative" | "unreact" | "retry";
+
+/**
+ * Report a user reaction to one assistant message. `messageId` is the id of the
+ * message the reaction is about, not a new one.
+ */
+export function trackAssistantReaction(props: {
+  conversationId: string;
+  messageId: string;
+  content: AssistantReaction;
+}): void {
+  if (typeof pendo?.trackAgent !== "function") return;
+  pendo.trackAgent("user_reaction", { agentId: ASSISTANT_AGENT_ID, ...props });
+}
+
 export type AssistantWriteOutcome = "confirmed" | "cancelled" | "failed";
 
 /**

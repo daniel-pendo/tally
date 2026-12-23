@@ -86,7 +86,7 @@ export function MessageList() {
         )}
       </div>
       {!pinned && (
-        <Button
+        <Button data-novus-id="global-jump-to-the-latest-assistant-message"
           size="xs"
           variant="outline"
           className="absolute bottom-3 left-1/2 -translate-x-1/2"

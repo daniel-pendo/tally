@@ -69,7 +69,7 @@ function DialogContent({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button
+            <Button data-novus-id="global-close-a-dialog-with-the-close-icon"
               variant="ghost"
               className="absolute top-2 right-2"
               size="icon-sm"

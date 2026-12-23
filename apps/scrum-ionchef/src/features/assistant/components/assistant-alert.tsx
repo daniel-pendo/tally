@@ -11,7 +11,7 @@ export function AssistantAlertBar() {
         <AlertDescription className="flex items-center justify-between gap-3">
           <span>{alert.message}</span>
           {alert.retryable && (
-            <Button size="xs" variant="outline" onClick={retry} disabled={busy}>
+            <Button data-novus-id="global-retry-a-failed-assistant-turn" size="xs" variant="outline" onClick={retry} disabled={busy}>
               Retry
             </Button>
           )}

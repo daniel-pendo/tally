@@ -61,7 +61,7 @@ export function Composer() {
             </span>
           )}
           {busy ? (
-            <Button
+            <Button data-novus-id="global-stop-the-assistant-response"
               type="button"
               size="sm"
               variant="outline"
@@ -73,7 +73,7 @@ export function Composer() {
               Stop
             </Button>
           ) : (
-            <Button type="submit" size="sm" disabled={sendDisabled}>
+            <Button data-novus-id="global-send-an-assistant-message" type="submit" size="sm" disabled={sendDisabled}>
               Send
             </Button>
           )}

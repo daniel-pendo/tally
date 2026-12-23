@@ -86,7 +86,7 @@ export function GoalFormDialog({ open, defaultValues, onSubmit, onCancel }: Goal
             <Label>Color</Label>
             <div className="flex flex-wrap gap-2">
               {PRESET_COLORS.map((c) => (
-                <button
+                <button data-novus-id="goals-pick-goal-color"
                   key={c}
                   type="button"
                   onClick={() => setValue("color", c)}
@@ -103,7 +103,7 @@ export function GoalFormDialog({ open, defaultValues, onSubmit, onCancel }: Goal
           </div>
 
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onCancel}>
+            <Button data-novus-id="goals-cancel-the-goal-form" type="button" variant="outline" onClick={onCancel}>
               Cancel
             </Button>
             <Button type="submit" disabled={isSubmitting}>

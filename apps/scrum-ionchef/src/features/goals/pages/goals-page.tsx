@@ -115,7 +115,7 @@ export function GoalsPage() {
     <AppLayout
       title="Goals"
       actions={
-        <Button onClick={() => setShowForm(true)} size="sm">
+        <Button data-novus-id="goals-open-the-new-goal-dialog" onClick={() => setShowForm(true)} size="sm">
           <Plus data-icon="inline-start" />
           New Goal
         </Button>
