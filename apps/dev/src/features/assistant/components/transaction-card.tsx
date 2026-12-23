@@ -128,7 +128,7 @@ export function TransactionCard({ entry, state, resolving, money, onConfirm, onC
             >
               Confirm
             </Button>
-            <Button size="sm" variant="outline" onClick={onCancel} disabled={resolving}>
+            <Button data-novus-id="global-cancel-an-assistant-proposed-change" size="sm" variant="outline" onClick={onCancel} disabled={resolving}>
               Cancel
             </Button>
           </div>
