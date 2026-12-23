@@ -1,7 +1,7 @@
 import { Chat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import type { Category } from "@/types";
-import { trackAssistantError, trackAssistantEvent, trackAssistantWrite } from "@/lib/analytics";
+import { trackAssistantError, trackAssistantEvent, trackAssistantReaction, trackAssistantWrite } from "@/lib/analytics";
 import { localIsoDate } from "@/lib/dates";
 import { parseAssistantError } from "../contract/errors";
 import { ASSISTANT_LIMITS } from "../contract/limits";
@@ -324,6 +324,8 @@ export class AssistantController {
       next.delete(last.id);
       this.update({ stoppedBeforeReply: next });
     }
+    // The retried message: the reply being regenerated, or the prompt that got none.
+    if (last !== undefined) trackAssistantReaction({ conversationId: chat.id, messageId: last.id, content: "retry" });
     if (retryStrategy(chat.messages) === "continue") await chat.sendMessage();
     else await chat.regenerate();
   }
