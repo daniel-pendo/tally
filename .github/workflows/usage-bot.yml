@@ -2,21 +2,14 @@ name: Usage Bot
 
 # Drives the Playwright usage bot in bot/ against the deployed apps/all build,
 # so every configured env's Pendo records the same behaviour. The repo is
-# public, so Actions minutes are not metered. Eight runs a day, one per
-# follow-the-sun traffic peak (see bot/config.ts's REGION_CURVE for the
-# numbers behind each comment).
+# public, so Actions minutes are not metered. Runs hourly; each run plans its
+# sessions from the current UTC hour's REGION_CURVE in bot/config.ts.
 
 on:
   schedule:
-    # All times UTC. Region peaks are read off REGION_CURVE in bot/config.ts.
-    - cron: "0 3 * * *"  # overnight trough — quietest run of the day (US 0.09, IN 0.06, EU 0.02)
-    - cron: "0 6 * * *"  # IN morning peak (IN 0.85)
-    - cron: "0 8 * * *"  # IN still high, EU morning ramp (IN 0.90, EU 0.80)
-    - cron: "0 10 * * *" # EU midday peak (EU 1.00)
-    - cron: "0 13 * * *" # EU afternoon / US morning overlap (EU 0.85, US 0.70)
-    - cron: "0 15 * * *" # US afternoon peak (US 1.00)
-    - cron: "0 18 * * *" # US evening (US 0.80)
-    - cron: "0 21 * * *" # US late-evening tail (US 0.60)
+    # Hourly, at :05 — GitHub queues top-of-hour crons hardest, and the bot
+    # reads the current hour at run time, so the offset costs nothing.
+    - cron: "5 * * * *"
   workflow_dispatch:
     inputs:
       sessions:

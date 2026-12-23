@@ -304,8 +304,9 @@ To reshape traffic, edit `config.ts`:
   the knob that trades volume against how sharply retention curves fall.
 
 To change *how often* the whole plan runs, edit the `cron:` list in
-`.github/workflows/usage-bot.yml` (currently 8 runs/day, one per
-follow-the-sun peak).
+`.github/workflows/usage-bot.yml` (currently hourly at :05). Each run plans
+from the current UTC hour's `REGION_CURVE` values, so a quiet hour plans a
+smaller run and a peak hour a larger one.
 
 ### Run time
 
