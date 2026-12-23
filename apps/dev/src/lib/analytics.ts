@@ -61,7 +61,7 @@ export function updateOptions(user: User, workspace: Workspace | null): void {
 // Pendo drops agent events whose agentId is not the id of the agent in Pendo.
 // scripts/materialize.mjs fills this per env from envs.json (`agentId`, empty
 // when unset); apps/all replaces it per agent at runtime.
-const ASSISTANT_AGENT_ID = "";
+const ASSISTANT_AGENT_ID = "8SRJl524kh5whWEzO5Wu-bixfmE";
 
 export interface AgentEventProps {
   conversationId: string;
@@ -86,6 +86,22 @@ export function trackAssistantEvent(type: "prompt" | "agent_response", props: Ag
     toolsUsed: [],
     ...props,
   });
+}
+
+/** The only reaction values Pendo counts; anything else never reaches its feedback counts. */
+export type AssistantReaction = "positive" | "negative" | "unreact" | "retry";
+
+/**
+ * Report a user reaction to one assistant message. `messageId` is the id of the
+ * message the reaction is about, not a new one.
+ */
+export function trackAssistantReaction(props: {
+  conversationId: string;
+  messageId: string;
+  content: AssistantReaction;
+}): void {
+  if (typeof pendo?.trackAgent !== "function") return;
+  pendo.trackAgent("user_reaction", { agentId: ASSISTANT_AGENT_ID, ...props });
 }
 
 export type AssistantWriteOutcome = "confirmed" | "cancelled" | "failed";
