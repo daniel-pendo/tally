@@ -1,7 +1,7 @@
 {
   "envs": {
     "dev": {
-      "apiKey": "<set-me>",
+      "apiKey": "d80f49f0-2224-477a-b4fe-c8e9e7fe1157",
       "cdnHost": "cdn.pendo-dev.pendo-dev.com",
       "region": "io",
       "dataHost": "",
