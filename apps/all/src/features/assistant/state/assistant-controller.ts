@@ -1,7 +1,13 @@
 import { Chat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import type { Category } from "@/types";
-import { trackAssistantError, trackAssistantEvent, trackAssistantReaction, trackAssistantWrite } from "@/lib/analytics";
+import {
+  trackAssistantError,
+  trackAssistantEvent,
+  trackAssistantReaction,
+  trackAssistantReply,
+  trackAssistantWrite,
+} from "@/lib/analytics";
 import { localIsoDate } from "@/lib/dates";
 import { parseAssistantError } from "../contract/errors";
 import { ASSISTANT_LIMITS } from "../contract/limits";
@@ -197,12 +203,20 @@ export class AssistantController {
         const content = message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
         const toolsUsed = [...new Set(message.parts.flatMap((p) => (p.type.startsWith("tool-") ? [p.type.slice(5)] : [])))];
         if (content === "" && toolsUsed.length === 0) return;
+        const modelUsed = message.metadata?.model ?? ASSISTANT_MODEL_ID;
         trackAssistantEvent("agent_response", {
           conversationId: chat.id,
           messageId: message.id,
           content,
-          modelUsed: message.metadata?.model ?? ASSISTANT_MODEL_ID,
+          modelUsed,
           toolsUsed,
+        });
+        trackAssistantReply({
+          conversationId: chat.id,
+          messageId: message.id,
+          modelUsed,
+          toolsUsed,
+          contentLength: content.length,
         });
       },
       onToolCall: ({ toolCall }) => handleAssistantToolCall(chat, toolCall, this.toolDepsFor(chat)),

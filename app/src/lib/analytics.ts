@@ -121,6 +121,26 @@ export function trackAssistantWrite(props: {
   pendo.track("assistant_write_resolved", { agentId: ASSISTANT_AGENT_ID, ...props });
 }
 
+/**
+ * Report a finished assistant reply (text or tool use) as a track event, beside
+ * the `agent_response` agent event. Carries the reply's shape, not its text.
+ */
+export function trackAssistantReply(props: {
+  conversationId: string;
+  messageId: string;
+  modelUsed: string;
+  toolsUsed: string[];
+  contentLength: number;
+}): void {
+  if (typeof pendo?.track !== "function") return;
+  pendo.track("Assistant reply received", {
+    agentId: ASSISTANT_AGENT_ID,
+    ...props,
+    toolCount: props.toolsUsed.length,
+    hasText: props.contentLength > 0,
+  });
+}
+
 /** Report a failed assistant turn, so failures show up beside the successful ones. */
 export function trackAssistantError(props: { conversationId: string; code: string }): void {
   if (typeof pendo?.track !== "function") return;
