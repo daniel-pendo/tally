@@ -1,4 +1,0 @@
-# Pendo build identity: the private manifest and the generated runtime module.
-# Both are rewritten on every build and must not dirty the next one.
-.pendo-build/
-src/pendo-build.js
