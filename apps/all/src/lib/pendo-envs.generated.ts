@@ -5,6 +5,6 @@ export const PENDO_ENVS = [
     "env": "io",
     "dataHost": "",
     "contentHost": "cdn.pendo-dev.pendo-dev.com",
-    "agentId": ""
+    "agentId": "8SRJl524kh5whWEzO5Wu-bixfmE"
   }
 ];
