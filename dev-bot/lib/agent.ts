@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { LIMITS } from "../config.ts";
 import type { ChatMessage } from "./fireworks.ts";
 
@@ -69,7 +69,8 @@ const FORBIDDEN_FILES = new Set([
 ]);
 
 export function isAllowedWrite(rel: string): boolean {
-  if (posix.isAbsolute(rel) || rel.split("/").includes("..")) return false;
+  const segments = rel.split("/");
+  if (posix.isAbsolute(rel) || segments.includes("..") || segments.includes("node_modules")) return false;
   const path = posix.normalize(rel);
   if (path === "docs/ui-map.md") return true;
   if (path.endsWith("/") || FORBIDDEN_FILES.has(path)) return false;
@@ -113,7 +114,7 @@ function listFiles(root: string): string {
   const files: string[] = [];
   const walk = (rel: string) => {
     for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
-      if (entry.name === "node_modules") continue;
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
       if (entry.isDirectory()) walk(`${rel}/${entry.name}`);
       else files.push(`${rel}/${entry.name}`);
     }
@@ -126,6 +127,8 @@ function listFiles(root: string): string {
 function readRepoFile(root: string, rel: string): string {
   const full = resolve(root, rel);
   if (!full.startsWith(resolve(root) + sep)) return `Error: read of ${rel} is outside the repository`;
+  // .git/config can hold the checkout token, and file contents are sent to the model.
+  if (relative(root, full).split(sep).includes(".git")) return `Error: read of ${rel} is not allowed`;
   const content = readFileSync(full, "utf8");
   return content.length > LIMITS.readChars ? `${content.slice(0, LIMITS.readChars)}\n[truncated]` : content;
 }

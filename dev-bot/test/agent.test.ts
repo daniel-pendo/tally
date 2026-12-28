@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseOp, isAllowedWrite, runAgent, type AgentDeps } from "../lib/agent.ts";
@@ -18,6 +18,7 @@ test("isAllowedWrite allows app/, bot/ and docs/ui-map.md only", () => {
   assert.equal(isAllowedWrite("docs/ui-map.md"), true);
   assert.equal(isAllowedWrite("apps/dev/index.html"), false);
   assert.equal(isAllowedWrite("app/index.html"), false); // holds the __PENDO_* placeholders
+  assert.equal(isAllowedWrite("app/node_modules/x.js"), false);
   assert.equal(isAllowedWrite("app/package.json"), false);
   assert.equal(isAllowedWrite("app/package-lock.json"), false);
   assert.equal(isAllowedWrite("bot/package-lock.json"), false);
@@ -112,6 +113,21 @@ test("runAgent turns a filesystem error into feedback instead of throwing", asyn
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
   assert.equal(res.ok, true);
   assert.match(seen[1], /Error:.*ENOENT/);
+});
+
+test("runAgent does not read under .git/", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-"));
+  mkdirSync(join(root, ".git"));
+  writeFileSync(join(root, ".git/config"), "secret-token");
+  const replies = ['{"op":"read","path":"app/../.git/config"}', '{"op":"done","summary":"s"}'];
+  const seen: string[] = [];
+  await runAgent({
+    root,
+    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    run: async () => ({ code: 0, output: "ok" }),
+  }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
+  assert.match(seen[1], /not allowed/i);
+  assert.doesNotMatch(seen[1], /secret-token/);
 });
 
 test("runAgent stops at the time cap", async () => {
