@@ -34,13 +34,7 @@ export function QuickAddPalette({ open, onOpenChange }: QuickAddPaletteProps) {
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) quickAdd.reset();
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg top-1/3 translate-y-0 p-0 gap-0" showCloseButton={false}>
         <DialogHeader className="sr-only">
           <DialogTitle>Quick Add</DialogTitle>

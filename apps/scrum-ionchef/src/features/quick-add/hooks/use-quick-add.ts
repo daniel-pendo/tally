@@ -19,8 +19,6 @@ export interface UseQuickAddReturn {
   isSaving: boolean;
   canSave: boolean;
   save: () => Promise<void>;
-  /** Clears the draft (input and category override). */
-  reset: () => void;
 }
 
 export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddReturn {
@@ -31,8 +29,19 @@ export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddRetu
   const [overrideCategory, setOverrideCategory] = useState<Category | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Lazy-load history on first open. The draft is cleared on close (reset)
-  // and after a save, so every open starts empty.
+  // Clear the draft whenever the palette closes, however it was closed —
+  // esc, overlay, or the Cmd/Ctrl-K shortcut, which toggles `open` directly.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) {
+      setInput("");
+      setOverrideCategory(null);
+    }
+  }
+
+  // Lazy-load history on first open. The draft is also cleared on save, so
+  // every open starts empty.
   useEffect(() => {
     if (!open || hasLoaded) return;
     let active = true;
@@ -50,11 +59,6 @@ export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddRetu
       active = false;
     };
   }, [open, hasLoaded, workspaceId]);
-
-  const reset = useCallback(() => {
-    setInput("");
-    setOverrideCategory(null);
-  }, []);
 
   const parsed = useMemo(
     () => parseQuickAdd(input, { categories, transactions }),
@@ -124,6 +128,5 @@ export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddRetu
     isSaving,
     canSave,
     save,
-    reset,
   };
 }
