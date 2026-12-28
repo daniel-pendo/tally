@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { transactionSchema, type TransactionFormValues } from "../schemas/transaction.schema";
+import { normalizeAmount, transactionSchema, type TransactionFormValues } from "../schemas/transaction.schema";
 import { AttachmentManager } from "./attachment-manager";
 import type { UseAttachmentsReturn } from "../hooks/use-attachments";
 import type { Category, Transaction } from "@/types";
@@ -73,6 +73,8 @@ export function TransactionForm({
       )?.categoryId ?? "";
 
   useEffect(() => {
+    // Nothing to sync against when no categories exist for this type.
+    if (filteredCategories.length === 0) return;
     const current = categoryId;
     const isValid = filteredCategories.some((c) => c.id === current);
     if (!isValid && current !== defaultCategoryId) setValue("categoryId", defaultCategoryId);
@@ -111,7 +113,7 @@ export function TransactionForm({
             min="0.01"
             placeholder="0.00"
             aria-invalid={!!errors.amount}
-            {...register("amount", { valueAsNumber: true })}
+            {...register("amount", { setValueAs: normalizeAmount })}
           />
           {errors.amount && <p className="text-sm text-destructive">{errors.amount.message}</p>}
         </div>
