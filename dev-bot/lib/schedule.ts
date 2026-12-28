@@ -9,6 +9,8 @@ export interface PrSnapshot {
   number: number; createdAt: Date; reviews: Review[]; comments: IssueComment[];
   commits: Array<{ sha: string; message: string; date: Date }>;
   checksGreen: boolean; hasPendingFixup: boolean;
+  /** false: no fixup can be made, so no request-changes or fixup step is ever planned. */
+  canFixup?: boolean;
 }
 export interface PlannedAction { kind: "comment" | "request-changes" | "approve" | "fixup" | "push-fixup" | "merge"; reviewer?: string; body?: string; }
 
@@ -46,10 +48,12 @@ export function planReview(seed: string, reviewers: string[], pr: PrSnapshot, no
   // approve delay still counts from the fixup commit.
   const requestedAt = reviewAt(reviewers[0], "CHANGES_REQUESTED");
   if (wantsRequestChanges(seed) || pr.hasPendingFixup || requestedAt) {
-    steps.push(
+    const cycle: Step[] = [
       { name: "request-changes", delay: DELAYS.requestChanges, action: { kind: "request-changes", reviewer: reviewers[0] }, doneAt: requestedAt },
       { name: "fixup", delay: FIXUP, action: { kind: pr.hasPendingFixup ? "push-fixup" : "fixup" }, doneAt: fixedAt },
-    );
+    ];
+    // Without canFixup only finished steps stay, as the anchor for the approve delay.
+    steps.push(...(pr.canFixup === false ? cycle.filter((step) => step.doneAt) : cycle));
   }
 
   const approvals = reviewers.map((reviewer) => reviewAt(reviewer, "APPROVED"));

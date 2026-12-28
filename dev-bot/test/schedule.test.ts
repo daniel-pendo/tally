@@ -135,3 +135,26 @@ test("pick returns a member of its pool, deterministically", () => {
   }
   assert.deepEqual([COMMENT_POOL.length, REQUEST_CHANGES_POOL.length, APPROVE_POOL.length], [8, 6, 5]);
 });
+
+test("canFixup: false skips the request-changes cycle: comment, approve, merge", () => {
+  const s = seedWhere(true);
+  const reviews: Review[] = [];
+  const steps: string[] = [];
+  for (let now = 500; now <= 1500; now += 500) {
+    const next = planReview(s, ["review-a"], pr({ reviews, canFixup: false }), at(now))!;
+    steps.push(next.kind);
+    if (next.kind === "comment") reviews.push(review("review-a", "COMMENTED", now));
+    if (next.kind === "approve") reviews.push(review("review-a", "APPROVED", now));
+  }
+  assert.deepEqual(steps, ["comment", "approve", "merge"]);
+});
+
+test("canFixup: false still counts the approve delay from an already pushed fixup", () => {
+  const snapshot = pr({
+    canFixup: false,
+    reviews: [review("review-a", "COMMENTED", 30), review("review-a", "CHANGES_REQUESTED", 90)],
+    commits: [{ sha: "c", message: "fix(dev): address review feedback", date: at(600) }],
+  });
+  assert.equal(planReview(seedWhere(true), ["review-a"], snapshot, at(601)), null);
+  assert.equal(planReview(seedWhere(true), ["review-a"], snapshot, at(1000))?.kind, "approve");
+});
