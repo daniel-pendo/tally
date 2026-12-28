@@ -46,6 +46,8 @@ function world() {
     writes: [] as string[],
     ticketComments: [] as string[],
     agentCalls: [] as AgentOptions[],
+    changedPaths: {} as Record<number, string[]>,
+    commitMessages: [] as string[],
     /** What `git log main..<branch>` returns. */
     history: {} as Record<string, Array<{ sha: string; message: string }>>,
     branches: {} as Record<string, { commits: Commit[]; snapshot?: FileMap }>,
@@ -116,7 +118,7 @@ function client(w: World, login: string): GithubClient {
     reviews: async (n) => w.pr(n).reviews,
     comments: async (n) => w.pr(n).comments,
     commits: async (n) => w.pr(n).commits,
-    files: unused,
+    files: async (n) => (w.changedPaths[n] ?? []).map((path) => ({ path, status: "modified" })),
     postReview: async (n, event, body) => {
       w.write(`review:${login}:${n}:${event}`);
       const state = ({ COMMENT: "COMMENTED", REQUEST_CHANGES: "CHANGES_REQUESTED", APPROVE: "APPROVED" } as const)[event];
@@ -185,6 +187,7 @@ function fakeDeps(w: World): TickDeps {
         w.write(`commit:${paths.join(",")}`);
         if (w.commitFails) throw new Error("git commit failed: conflict");
         const folder = paths.find((p) => p.startsWith("apps/") && p !== "apps/all");
+        w.commitMessages.push(message);
         appendCommit(message, folder ? readDisk(join(w.root, folder)) : undefined);
       },
       push: async (branch, opts) => { w.write(`push:${branch}${opts?.force ? ":force" : ""}`); },
@@ -242,6 +245,7 @@ test("canonical PR: comment -> request-changes -> agent fixup -> approve -> merg
   assert.equal(w.pr(1).commits.at(-1)!.message.split("\n")[0], CANONICAL_FIXUP_MESSAGE);
   assert.ok(w.writes.includes("commit:app/src/a.ts,apps/all"));
   assert.equal(readFileSync(join(w.root, "apps/all/env.txt"), "utf8"), "all");
+  assert.match(w.commitMessages[0]!, /^fix: address review feedback\n\nTicket: TAL-1\n\nCo-Authored-By:/);
   assert.ok(w.writes.includes(`push:${second.head}:force`));
   assert.equal(second.base, "main");
   assert.ok(w.writes.includes("merge:review-a:1"));
@@ -504,9 +508,68 @@ test("dryRun plans actions and performs no writes", async () => {
   assert.deepEqual(report.errors, []);
   assert.deepEqual(report.actions, [
     "merge", "rebase:dev-bot/fix-0003-thing", "rebase:dev-bot/fix-0004-thing", "comment", "fixup",
-    "sync:scrum-ionchef", "comment", "approve",
+    "approve", "sync:scrum-ionchef", "comment",
   ]);
   assert.deepEqual(w.writes, []);
+});
+
+/** A merged Novus PR left apps/dev ahead of app/. */
+function novusDrift(paths = ["apps/dev/src/features/x.tsx"], head = "novus/track-events") {
+  const w = world();
+  w.addPr({ number: 7, head, labels: [], state: "closed", merged: true, mergedAt: new Date(START - DAY) });
+  w.changedPaths[7] = paths;
+  w.folders.dev = { ...w.env("dev"), "src/features/x.tsx": Buffer.from("novus") };
+  return w;
+}
+const portbackOf7 = (over: Partial<PrInfo>) =>
+  ({ number: 8, head: "port-back/7", labels: ["dev-bot", "port-back"], ...over });
+
+test("a merged Novus PR with no port-back blocks its env's sync, and only its env", async () => {
+  const w = novusDrift();
+  w.folders["scrum-ionchef"] = files({ "src/a.ts": "old" });
+  assert.deepEqual((await tick(w)).actions, ["sync:scrum-ionchef"]);
+});
+
+test("the env stays blocked while the port-back is open", async () => {
+  const w = novusDrift();
+  w.addPr(portbackOf7({ createdAt: FUTURE }));
+  w.checksPending = true;
+  assert.deepEqual((await tick(w)).actions, []);
+});
+
+test("a merged or rejected port-back releases the env", async () => {
+  for (const merged of [true, false]) {
+    const w = novusDrift();
+    w.addPr(portbackOf7({ state: "closed", merged, mergedAt: merged ? new Date(START - DAY) : null }));
+    assert.deepEqual((await tick(w)).actions, ["sync:dev"]);
+  }
+});
+
+test("a Novus PR with nothing to port does not block the sync", async () => {
+  for (const w of [novusDrift(["apps/dev/index.html", "apps/dev/scripts/register.mjs"]), novusDrift(undefined, "novus/install-1")]) {
+    assert.deepEqual((await tick(w)).actions, ["sync:dev"]);
+  }
+});
+
+test("drift without a canonical change also waits out the replication delay", async () => {
+  const w = world();
+  w.addPr({ labels: ["dev-bot", "port-back"], state: "closed", merged: true, mergedAt: new Date(START - 60_000) });
+  w.app = files({ "src/a.ts": "ported" });
+  assert.deepEqual((await tick(w)).actions, []);
+  assert.deepEqual((await nextDay(w)).actions, ["sync:dev", "sync:scrum-ionchef"]);
+});
+
+test("an approved env PR with a failed required check is closed and replaced", async () => {
+  const w = world();
+  w.app = files({ "src/a.ts": "v2" });
+  w.folders["scrum-ionchef"] = w.env("scrum-ionchef");
+  w.addPr({ number: 20, labels: ["dev-bot", "env:dev"], body: "Fixup: none", reviews: approved() });
+  w.checksPending = true;
+  assert.deepEqual((await tick(w)).actions, []);
+  w.checksPending = false;
+  w.failing = ["app: failure"];
+  assert.deepEqual((await tick(w)).actions, ["close"]);
+  assert.deepEqual((await tick(w)).actions, ["sync:dev"]);
 });
 
 test("port-back PRs are approved and merged without comments", async () => {

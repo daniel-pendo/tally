@@ -124,6 +124,9 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     return { snapshot, head };
   }
 
+  const approvedByAll = (snapshot: PrSnapshot): boolean =>
+    logins.every((login) => snapshot.reviews.some((r) => r.login === login && r.state === "APPROVED"));
+
   async function review(pr: PrInfo, seed: string, action: PlannedAction): Promise<void> {
     const kind = action.kind as keyof typeof EVENTS;
     const reviewer = deps.reviewers.find((r) => r.login === action.reviewer) ?? merger;
@@ -201,7 +204,9 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
         const all = await deps.materialize("all");
         if (!all) throw new Error("apps/all could not be generated");
         await writeFolder(join(root, "apps", "all"), all);
-        await git.commitPaths(`${CANONICAL_FIXUP_MESSAGE}\n\n${ATTRIBUTION}`, [...allowed, "apps/all"]);
+        const ticket = parsePrRefs(pr.body).ticket;
+        const commit = [CANONICAL_FIXUP_MESSAGE, ...(ticket ? [`Ticket: ${ticket}`] : []), ATTRIBUTION].join("\n\n");
+        await git.commitPaths(commit, [...allowed, "apps/all"]);
       } catch (error) {
         log("fixup-failed", { pr: pr.number, reason: message(error) });
         return false;
@@ -247,8 +252,7 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
       return restack(others);
     }
 
-    const approvedByAll = logins.every((login) => snapshot.reviews.some((r) => r.login === login && r.state === "APPROVED"));
-    const failed = approvedByAll && head ? await github.failedChecks(head) : [];
+    const failed = approvedByAll(snapshot) && head ? await github.failedChecks(head) : [];
     if (!failed.length) return;
     const attempts = fixups + snapshot.comments.filter((c) => c.body === FAILED_FIX_COMMENT).length;
     if (attempts >= LIMITS.fixupAttempts) {
@@ -261,6 +265,22 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     await act("fixup-failed", { pr: pr.number }, () => github.postComment(pr.number, FAILED_FIX_COMMENT));
   }
 
+  /**
+   * The merged Novus PR whose change to apps/<env> has no finished port-back, if any: a sync now
+   * would remove it. A port-back PR that was merged, or closed on purpose, releases the env.
+   */
+  async function awaitingPortback(env: string, finished: PrInfo[]): Promise<number | undefined> {
+    const ported = new Set(finished.map((pr) => pr.head));
+    // The paths port-back carries over; a PR touching only others never gets a port-back PR.
+    const portable = new RegExp(`^apps/${env}/(src|api|public)/`);
+    const waiting = finished.filter((pr) => pr.merged && pr.base === "main" && pr.head.startsWith("novus/")
+      && !pr.head.startsWith("novus/install-") && !ported.has(`port-back/${pr.number}`));
+    for (const pr of waiting) {
+      if ((await github.files(pr.number)).some((file) => portable.test(file.path))) return pr.number;
+    }
+    return undefined;
+  }
+
   async function openSync(env: string): Promise<void> {
     const next = await deps.materialize(env);
     if (!next) throw new Error(`apps/${env} could not be generated`);
@@ -268,14 +288,24 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     if (isSynced(current, next)) return;
 
     const label = `env:${env}`;
-    const merged = async (kind: string) =>
-      (await github.listPrs({ state: "closed", labels: [LABELS.bot, kind] })).filter((pr) => pr.merged).sort(byNumber);
-    const carried = Math.max(0, ...(await merged(label)).flatMap((pr) => parsePrRefs(pr.body).canonical));
-    const unsynced = (await merged(LABELS.canonical)).filter((pr) => pr.number > carried);
+    const finished = (await github.listPrs({ state: "closed" })).sort(byNumber);
+    const novus = await awaitingPortback(env, finished);
+    if (novus !== undefined) {
+      log("sync-blocked", { env, novus, reason: "waiting for its port-back" });
+      return;
+    }
+
+    const merged = finished.filter((pr) => pr.merged);
+    const ours = (kind: string) => merged.filter((pr) => pr.labels.includes(LABELS.bot) && pr.labels.includes(kind));
+    const carried = Math.max(0, ...ours(label).flatMap((pr) => parsePrRefs(pr.body).canonical));
+    const unsynced = ours(LABELS.canonical).filter((pr) => pr.number > carried);
     const newest = unsynced.at(-1);
-    if (newest?.mergedAt) {
-      const wait = delayMinutes(`${env}:${newest.number}`, "replication", DELAYS.replication) * 60_000;
-      if (deps.now().getTime() < newest.mergedAt.getTime() + wait) return;
+    // Drift with no canonical change (a port-back, say) waits from the latest merge that was not a sync.
+    const cause = newest ?? merged.filter((pr) => !envOf(pr))
+      .sort((a, b) => (a.mergedAt?.getTime() ?? 0) - (b.mergedAt?.getTime() ?? 0)).at(-1);
+    if (cause?.mergedAt) {
+      const wait = delayMinutes(`${env}:${cause.number}`, "replication", DELAYS.replication) * 60_000;
+      if (deps.now().getTime() < cause.mergedAt.getTime() + wait) return;
     }
 
     await act(`sync:${env}`, { env, canonical: newest?.number }, async () => {
@@ -328,14 +358,18 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   }
 
   async function envPr(pr: PrInfo, env: string): Promise<void> {
-    const { snapshot } = await snapshotOf(pr);
+    const { snapshot, head } = await snapshotOf(pr);
     const sha = parsePrRefs(pr.body).fixup;
     snapshot.canFixup = sha !== null;
     snapshot.hasPendingFixup = sha !== null && !snapshot.commits.some((c) => subject(c.message) === fixupMessage(env));
     const seed = `${env}:${pr.number}`;
     const next = planReview(seed, logins, snapshot, deps.now());
-    if (!next) return;
     const close = (reason: string) => act("close", { pr: pr.number, reason }, () => github.closePr(pr.number));
+    if (!next) {
+      // Approved and red would hold the env forever; closed, the next tick opens a fresh sync PR.
+      if (approvedByAll(snapshot) && head && (await github.failedChecks(head)).length) await close("its required checks failed");
+      return;
+    }
 
     if (next.kind === "push-fixup") {
       // Generated while main is still checked out.
@@ -416,6 +450,10 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     await guard(`canonical #${pr.number}`, () => canonicalPr(pr, canonical.slice(index + 1), index === 0));
   }
 
+  for (const pr of await openPrs(LABELS.portback)) {
+    await guard(`port-back #${pr.number}`, () => portbackPr(pr));
+  }
+
   const waiting = new Set((await openPrs()).map(envOf));
   for (const env of envs) {
     if (!waiting.has(env)) await guard(`sync ${env}`, () => openSync(env));
@@ -424,10 +462,6 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   for (const pr of await openPrs()) {
     const env = envOf(pr);
     if (env && envs.includes(env)) await guard(`env #${pr.number}`, () => envPr(pr, env));
-  }
-
-  for (const pr of await openPrs(LABELS.portback)) {
-    await guard(`port-back #${pr.number}`, () => portbackPr(pr));
   }
 
   await guard("tickets", finishTickets);
