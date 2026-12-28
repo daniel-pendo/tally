@@ -9,7 +9,7 @@ export type FileMap = Record<string, Buffer>;
 
 const EXCLUDED = new Set(["node_modules", "dist"]);
 
-async function loadMaterialize(): Promise<(rootDir: string) => string[]> {
+export async function loadMaterialize(): Promise<(rootDir: string) => string[]> {
   const url = new URL("../../scripts/materialize.mjs", import.meta.url).href;
   const mod = (await import(url)) as { materialize(rootDir: string): string[] };
   return mod.materialize;

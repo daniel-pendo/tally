@@ -182,7 +182,7 @@ function fakeDeps(w: World): TickDeps {
       changedFiles: async () => [...w.dirty],
       restore: async (paths) => { w.write(`restore:${paths.join(",")}`); w.dirty = w.dirty.filter((p) => !paths.includes(p)); },
       discard: async () => { w.write("discard"); w.dirty = []; },
-      commitAll: unused,
+      commitAll: unused, commitEmpty: unused,
       commitPaths: async (message, paths) => {
         w.write(`commit:${paths.join(",")}`);
         if (w.commitFails) throw new Error("git commit failed: conflict");

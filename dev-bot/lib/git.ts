@@ -9,6 +9,8 @@ export interface Git {
   commitAll(message: string): Promise<void>;
   /** Commits exactly these paths, whatever else is dirty or staged. */
   commitPaths(message: string, paths: string[]): Promise<void>;
+  /** A commit that changes nothing, so that a branch can carry a PR. */
+  commitEmpty(message: string): Promise<void>;
   /** Tracked and untracked paths that differ from HEAD; ignored files are not listed. */
   changedFiles(): Promise<string[]>;
   restore(paths: string[]): Promise<void>;
@@ -67,6 +69,10 @@ export function makeGit(root: string, identity: GitIdentity, pushUrl: string): G
       await git("reset", "-q");
       await literal("add -A", paths);
       await git("commit", "-m", message);
+    },
+    async commitEmpty(message) {
+      await git("reset", "-q");
+      await git("commit", "--allow-empty", "-m", message);
     },
     async restore(paths) {
       // An empty pathspec would mean "everything".

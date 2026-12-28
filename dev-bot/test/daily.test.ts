@@ -116,7 +116,7 @@ function fakeDeps(o: FakeOptions): DailyDeps {
       changedFiles: async () => [...dirty],
       restore: async (paths) => { calls.push(`branch:restore:${paths.join(",")}`); dirty = dirty.filter((p) => !paths.includes(p)); },
       discard: async () => { calls.push("branch:discard"); dirty = []; },
-      commitAll: unused,
+      commitAll: unused, commitEmpty: unused,
       commitPaths: async (_message, paths) => { calls.push(`branch:commit:${paths.join(",")}`); },
       push: async (branch) => { calls.push(`branch:push:${branch}`); },
       rebaseOnto: unused, dropCommit: unused, log: unused, mergeFast: unused, diffNameOnly: unused, show: unused,
