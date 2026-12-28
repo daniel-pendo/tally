@@ -22,7 +22,8 @@ scripted PR streams.
 
 - 1 feature + 3 fixes per day, each a real change to `app/` that passes CI.
 - One Linear ticket per issue (workspace `tally-by-dan`, team `Tally`), driven by the bot.
-- Canonical PRs touch only `app/` → no Novus app reviews them.
+- Canonical PRs touch `app/` plus the generated `apps/all/` (never on-boarded, outside every
+  Novus scope) → no Novus app reviews them, and the one Vercel deployment stays current.
 - One PR per env per canonical change, diff confined to `apps/<env>/`.
 - Staged human-type review cycles on env PRs: comment, request-changes → fixup commit →
   approve → merge; a second reviewer is enabled by setting one more secret.
@@ -61,7 +62,7 @@ scripted PR streams.
   `LINEAR_API_KEY`, `FIREWORKS_API_KEY`. Logins and commit identity are config constants.
 - Linear free plan holds 250 live issues: the backlog is a repo file, the ticket is created
   when the issue is picked and archived when Done.
-- App checks: `cd app && npm test && npm run build`. Scripts: `node --test
+- App checks: `cd app && npm test && npm run build && npm run lint`. Scripts: `node --test
   scripts/*.test.mjs`. Bot: `cd bot && npm run typecheck && npm run selftest`.
 - `main` is branch-protected: 1 approving review + required CI checks, no direct pushes.
 
@@ -117,12 +118,15 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 2. Pick the next 1 feature and 3 fixes by cursor.
 3. For each issue in order: create the ticket (In Progress); cut branch
    `dev-bot/<id>-<slug>` from the previous issue's branch (stacked; first from `main`);
-   run the agent loop; run the checks; commit as dev-a (`feat(area): …` / `fix(area): …`);
-   push; open a PR as dev-a with base = previous branch, labels `dev-bot` + `canonical`,
-   body carrying `TAL-<n>` and a test plan; move the ticket to In Review and comment the
-   PR link.
+   run the agent loop; run the checks; regenerate `apps/all/` with materialize and commit
+   `app/` + `apps/all/` as dev-a (`feat(area): …` / `fix(area): …`); push; open a PR as
+   dev-a with base = previous branch, labels `dev-bot` + `canonical`, body carrying
+   `TAL-<n>` and a test plan; move the ticket to In Review and comment the PR link.
 4. An issue that fails (turn cap, unfixable checks, timeout) → ticket Canceled, branch
    deleted, continue with the next.
+5. Start of run: reconcile orphans — any Linear issue labelled `dev-bot` still In Progress
+   with no linked PR and older than 2 hours is Canceled (the crash consumed that backlog
+   issue; the cursor moves past it).
 
 ### Agent loop (`lib/agent.ts`)
 
@@ -133,10 +137,11 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
   `{"op":"list"}` · `{"op":"read","path"}` · `{"op":"write","path","content"}` ·
   `{"op":"delete","path"}` · `{"op":"check"}` · `{"op":"done","summary"}`.
 - Writes are confined to `app/`; `app/package.json`, `app/package-lock.json` and anything
-  under `apps/` are rejected with an error result the model sees.
-- `check` runs `npm test` then `npm run build` in `app/` and returns the tail of the
-  output. `done` runs the checks once; failures come back as the next turn's result. The
-  loop ends on a green `done`, or at the turn cap (feature 30, fix 20) or a wall-clock cap.
+  under `apps/`, `bot/` or `docs/` are rejected with an error result the model sees.
+- `check` runs `npm test`, `npm run build` then `npm run lint` in `app/` — the same three
+  commands CI requires — and returns the tail of the output. `done` runs the checks once;
+  failures come back as the next turn's result. The loop ends on a green `done`, or at the
+  turn cap (feature 30, fix 20) or a wall-clock cap.
 - A fixup turn reuses the loop seeded with the review comment; its commit subject is fixed
   to `fix: address review feedback` so the commit can be found later without state.
 
@@ -160,6 +165,9 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
   fixup commit (bounded to 2 attempts; if both fail, the PR is approved without a fixup),
   approvals from the configured reviewers, merge when required checks are green and the PR
   is the oldest open canonical PR (stack order).
+- If a required check fails on the oldest canonical PR (despite the agent's local checks
+  passing), the tick runs the same bounded agent fixup seeded with the check output; after
+  2 failed attempts the PR is closed and its ticket Canceled, unblocking the stack.
 - After a canonical merge: rebase the remaining stacked branches onto `main`, force-push as
   dev-a, retarget their PR bases to `main`. A rebase conflict closes that PR and cancels
   its ticket.
@@ -167,35 +175,47 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 
 ### Replication (`lib/replicate.ts` + `tick.ts`)
 
-- Per env, in `envs.json` order: if the env has an open dev-bot env PR, wait. Otherwise
-  find the oldest merged canonical PR with no env PR yet (env PRs carry `Canonical: #N` in
-  the body and label `env:<env>`), wait its replication delay, then:
-  - Branch `dev-bot/env-<env>-<N>` from `main`.
-  - Commit A: `apps/<env>/` generated by `materialize(root)` on a temp root holding
-    `envs.json` and `app/` at the canonical PR's **pre-fixup** commit (the parent of the
-    `fix: address review feedback` commit; or the merge commit when there is none).
-    Message `chore(<env>): sync app/ from canonical #N`.
-  - If the canonical PR has a fixup commit, commit B is **not** in the branch yet: the tick
-    pushes it after review-a's request-changes, generated from the merge commit, message
+An env PR is a **sync**: it always generates `apps/<env>/` from the current `main`'s
+`app/`, never from an old commit — so a port-back or any later canonical merge landing on
+`main` is never reverted.
+
+- Per env, in `envs.json` order: if the env has an open dev-bot env PR, wait. Otherwise, if
+  `materialize(main's app/)` differs from `main`'s `apps/<env>/` and the replication delay
+  has passed since the last relevant canonical merge, open a sync PR:
+  - Branch `dev-bot/env-<env>-<n>` from `main` (n = a counter from the PR count, or a
+    timestamp — any unique slug).
+  - Commit A: `apps/<env>/` generated from `main`'s `app/` with the newest canonical fixup
+    commit (if one landed since this env's last sync) reverse-applied in the temp root —
+    i.e. the folder before the fixup. If there is no such fixup, or the reverse-apply
+    conflicts, the PR opens with commit B only and gets no request-changes cycle.
+    Message `chore(<env>): sync app/ from canonical #N` (N = newest canonical PR carried).
+  - If commit A was used, commit B is **not** in the branch yet: the tick pushes it after
+    review-a's request-changes, generated from `main`'s `app/` as of that tick, message
     `fix(<env>): address review feedback`.
   - PR as dev-a: base `main`, labels `dev-bot` + `env:<env>`, body `Refs TAL-<n>`,
-    `Canonical: #N`, `Fixup: <sha|none>`.
+    `Canonical: #N[, #M…]` (every merged canonical PR since this env's previous sync),
+    `Fixup: <sha|none>`.
 - Env PR review script: comment (review-a) → request-changes when commit B is pending →
   tick pushes commit B → approve (review-a, then review-b if configured) → merge when
   required checks are green (review-a token).
-- When an env PR merges: if every configured env has a merged env PR for canonical #N, the
-  ticket moves to Done and is archived, with a comment listing the env PR links.
+- A closed-unmerged env PR blocks nothing: the next tick sees the env out of sync and opens
+  a fresh sync PR.
+- Ticket Done rule, stateless: a ticket moves to Done (and is archived) once its canonical
+  PR is merged **and** every configured env's `apps/<env>/` on `main` matches
+  `materialize(main's app/)`; the tick then comments the env PR links.
 
 ### Port-back (`port-back.yml` → `portback.ts`)
 
 - Trigger: `pull_request: closed` + merged + head branch starts with `novus/`, excluding
   `novus/install-*` (install wiring is dropped by design; the key lives in `envs.json`).
 - Take `git diff merge^1..merge --relative=apps/<env>`; apply hunks for paths that exist in
-  `app/`; keep `src/lib/analytics.ts`'s `"__PENDO_AGENT_ID__"` placeholder; skip paths that
-  are not part of `app/` (build-tracking scripts and the like).
-- Run materialize; assert `apps/<env>/` matches the merged state; open a `port-back/<pr>`
-  PR as dev-a, labels `dev-bot` + `port-back`. The tick approves it (no comments) and
-  merges on green.
+  `app/`, **skipping `index.html`** (it carries the env's apiKey/cdnHost; `app/index.html`
+  must keep its placeholders) and keeping `src/lib/analytics.ts`'s `"__PENDO_AGENT_ID__"`
+  placeholder. Paths not in `app/` (build-tracking scripts and the like) are skipped.
+- Run materialize; assert `apps/<env>/` matches the merged state; commit `app/`, the source
+  `apps/<env>/` and regenerated `apps/all/` (other env folders stay untouched — the normal
+  sync PRs pick the change up). Open a `port-back/<pr>` PR as dev-a, labels `dev-bot` +
+  `port-back`. The tick approves it (no comments) and merges on green.
 
 ### CI (`ci.yml`)
 
@@ -232,15 +252,35 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 | Fireworks | 1 feature (medium effort) + 3 fixes (low) + occasional fixups ≈ $1–2/day ≈ $30–60/month |
 | Actions | free on the public repo |
 
+## Calls made after the builder check
+
+- Canonical PRs commit `app/` + regenerated `apps/all/` so the deployed app tracks `main`;
+  env sync PRs commit only their own folder.
+- The agent's `check` runs the same three commands CI requires (test, build, lint); a
+  required check that still fails on the oldest canonical PR gets a bounded agent fixup.
+- Replication is a sync from current `main` (never an old snapshot), so port-backs are
+  never reverted; a closed env PR is simply retried.
+- Ticket Done is derived from the invariant "every env folder matches materialize(app) on
+  main", not from per-PR bookkeeping; orphaned In Progress tickets are canceled at the
+  start of the next daily run.
+- The dev-bot never edits `bot/` or `docs/`; new UI is additive and not driven by the
+  usage bot — existing flows are protected by `bot/selftest.ts` and CI.
+- Port-back skips `index.html` and non-`app/` paths, and commits `app/` + the source env
+  folder + `apps/all/`.
+
 ## Open items a builder must verify
 
 1. Fireworks model ids for GLM 5.3 / GLM 5.3 Flash / DeepSeek Flash and the reasoning
    parameter — models endpoint plus one smoke call with the repo's key.
 2. Linear GraphQL: archive mutation, `includeArchived` on team issues, creating labels and
    the `In Review` state on the free workspace.
-3. Branch protection via `gh api`; required check names match workflow job names.
-4. PAT-created PRs trigger CI and the same token can force-push stacked branches.
-5. `materialize(rootDir)` on a temp root reproduces `apps/<env>/` byte-identically to the
+3. **Linear free-plan cap:** confirm archived issues do not count toward the 250-issue
+   limit. If they do, fall back to a committed cursor file
+   (`dev-bot/backlog/cursor.json`, updated by daily) and delete tickets on Done instead of
+   archiving.
+4. Branch protection via `gh api`; required check names match workflow job names.
+5. PAT-created PRs trigger CI and the same token can force-push stacked branches.
+6. `materialize(rootDir)` on a temp root reproduces `apps/<env>/` byte-identically to the
    committed folder.
 
 ## What's left to the builder
