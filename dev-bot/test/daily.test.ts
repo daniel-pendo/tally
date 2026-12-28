@@ -4,6 +4,7 @@ import { runDaily, branchName, commitMessage, childEnv, makeRun, makeChat, type 
 import { validateBacklog } from "../backlog/schema.ts";
 import type { LinearIssue } from "../lib/linear.ts";
 import type { PrInfo } from "../lib/github.ts";
+import type { AgentOptions } from "../lib/agent.ts";
 
 const issues = validateBacklog([
   { id: "feat-0001", type: "feature", area: "insights", title: "Add sparkline card", body: "b", size: "M" },
@@ -32,12 +33,13 @@ interface FakeOptions {
   prFailsAfterCreate?: boolean;
   setStateFails?: boolean;
   descriptions?: Map<string, string>;
+  agentOptions?: AgentOptions[];
 }
 
 function ticket(n: number, over: Partial<LinearIssue>): LinearIssue {
   return {
     id: `id-${n}`, identifier: `TAL-${n}`, title: "t", state: "Done", labels: ["dev-bot"],
-    description: "d", createdAt: ago(1), completedAt: ago(1), ...over,
+    description: "d", createdAt: ago(1), completedAt: ago(1), canceledAt: null, ...over,
   };
 }
 
@@ -95,6 +97,7 @@ function fakeDeps(o: FakeOptions): DailyDeps {
         const pr: PrInfo = {
           number: nextPr++, title: input.title, body: input.body, head: input.head, base: input.base,
           state: "open", merged: false, createdAt: NOW, labels: input.labels ?? [], user: "dev-a", mergeCommitSha: null,
+          mergeable: null, headRepo: "daniel-pendo/tally",
         };
         prs.push(pr);
         calls.push(`pr:base:${input.base}`, `pr:head:${input.head}`, `pr:body:${input.body}`);
@@ -125,8 +128,9 @@ function fakeDeps(o: FakeOptions): DailyDeps {
         throw new Error("unknown ref");
       },
     },
-    agent: async () => {
+    agent: async (opts) => {
       agentCalls++;
+      o.agentOptions?.push(opts);
       dirty = o.changes ?? ["app/src/App.tsx"];
       if (o.agentThrows && agentCalls === 1) throw new Error("Fireworks 500: boom");
       if (o.failFirst && agentCalls === 1) return { ok: false, reason: "turn-cap", turns: 20, detail: "no" };
@@ -168,6 +172,14 @@ test("daily picks next 1 feature + 3 fixes, stacks branches and opens canonical 
   assert.doesNotMatch(only(calls, "pr:body:")[0], /@someone/);
   assert.ok(calls.includes("ticket:set:id-100:In Review"));
   assert.ok(calls.includes("ticket:comment:id-100:PR: #1"));
+});
+
+test("only a feature requires bot coverage", async () => {
+  const agentOptions: AgentOptions[] = [];
+  await runDaily(fakeDeps({ calls: [], picked: { feature: 0, fix: 0 }, agentOptions }), { dryRun: false });
+  assert.deepEqual(agentOptions.map((opts) => [opts.issue.id, opts.requireBotCoverage]), [
+    ["feat-0001", true], ["fix-0001", false], ["fix-0002", false], ["fix-0003", false],
+  ]);
 });
 
 test("commits only allowed agent changes and apps/all", async () => {

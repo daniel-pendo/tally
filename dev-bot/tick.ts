@@ -11,7 +11,7 @@ import { isAllowedWrite, runAgent, type AgentOptions, type AgentResult } from ".
 import { APPROVE_POOL, COMMENT_POOL, pick, REQUEST_CHANGES_POOL } from "./lib/comments.ts";
 import type { Env } from "./lib/fireworks.ts";
 import { makeGit, type Git } from "./lib/git.ts";
-import { makeGithub, type GithubClient, type PrInfo } from "./lib/github.ts";
+import { isPortbackOf, makeGithub, type GithubClient, type PrInfo } from "./lib/github.ts";
 import { makeLinear, type LinearClient, type LinearIssue } from "./lib/linear.ts";
 import { isSynced, materializeFolder, materializeReverted, readFolder, writeFolder, type FileMap } from "./lib/replicate.ts";
 import { delayMinutes, planReview, type PlannedAction, type PrSnapshot } from "./lib/schedule.ts";
@@ -129,6 +129,9 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     return { snapshot, head };
   }
 
+  /** GitHub runs no checks on a conflicted PR, so waiting for green would hold it forever. */
+  const conflicted = async (pr: PrInfo): Promise<boolean> => (await github.getPr(pr.number)).mergeable === false;
+
   const approvedByAll = (snapshot: PrSnapshot): boolean =>
     logins.every((login) => snapshot.reviews.some((r) => r.login === login && r.state === "APPROVED"));
 
@@ -176,8 +179,9 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
         conflict = true;
         throw error;
       }
-      await git.push(pr.head, { force: true });
+      // Before the push, which is what triggers CI: it then runs against the new base.
       if (pr.base !== "main") await github.updateBase(pr.number, "main");
+      await git.push(pr.head, { force: true });
     })).catch((error) => {
       if (!conflict) throw error;
     });
@@ -222,6 +226,13 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   }
 
   async function canonicalPr(pr: PrInfo, others: PrInfo[], oldest: boolean): Promise<void> {
+    // A conflict closes this PR, and then the ones stacked on it have to lose its commit.
+    const restackThis = async () => {
+      await restackOne(pr);
+      if (closed.has(pr.number)) await restack(others);
+    };
+    if (await conflicted(pr)) return restackThis();
+
     const { snapshot, head } = await snapshotOf(pr);
     const seed = /Backlog: (\S+)/.exec(pr.body)?.[1] ?? String(pr.number);
     const next = planReview(seed, logins, snapshot, deps.now());
@@ -237,12 +248,6 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     }
     if (next && next.kind !== "merge") return review(pr, seed, next);
     if (!oldest) return;
-
-    // A conflict closes this PR, and then the ones stacked on it have to lose its commit.
-    const restackThis = async () => {
-      await restackOne(pr);
-      if (closed.has(pr.number)) await restack(others);
-    };
 
     if (next) {
       // Merging now would land in another branch, or bring a closed PR's change into main.
@@ -275,11 +280,10 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
    * would remove it. A port-back PR that was merged, or closed on purpose, releases the env.
    */
   async function awaitingPortback(env: string, finished: PrInfo[]): Promise<number | undefined> {
-    const ported = new Set(finished.map((pr) => pr.head));
     // The paths port-back carries over; a PR touching only others never gets a port-back PR.
     const portable = new RegExp(`^apps/${env}/(src|api|public)/`);
     const waiting = finished.filter((pr) => pr.merged && pr.base === "main" && pr.head.startsWith("novus/")
-      && !pr.head.startsWith("novus/install-") && !ported.has(`port-back/${pr.number}`)
+      && !pr.head.startsWith("novus/install-") && !finished.some((other) => isPortbackOf(other, pr.number))
       && (pr.mergedAt ?? pr.createdAt).getTime() >= since);
     for (const pr of waiting) {
       if ((await github.files(pr.number)).some((file) => portable.test(file.path))) return pr.number;
@@ -364,13 +368,16 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   }
 
   async function envPr(pr: PrInfo, env: string): Promise<void> {
+    const close = (reason: string) => act("close", { pr: pr.number, reason }, () => github.closePr(pr.number));
+    // The next tick opens a fresh sync PR.
+    if (await conflicted(pr)) return close("it conflicts with main");
+
     const { snapshot, head } = await snapshotOf(pr);
     const sha = parsePrRefs(pr.body).fixup;
     snapshot.canFixup = sha !== null;
     snapshot.hasPendingFixup = sha !== null && !snapshot.commits.some((c) => subject(c.message) === fixupMessage(env));
     const seed = `${env}:${pr.number}`;
     const next = planReview(seed, logins, snapshot, deps.now());
-    const close = (reason: string) => act("close", { pr: pr.number, reason }, () => github.closePr(pr.number));
     if (!next) {
       // Approved and red would hold the env forever; closed, the next tick opens a fresh sync PR.
       if (approvedByAll(snapshot) && head && (await github.failedChecks(head)).length) await close("its required checks failed");
@@ -404,12 +411,19 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   }
 
   async function portbackPr(pr: PrInfo): Promise<void> {
+    // Not an error: only a person can resolve it, and until then awaitingPortback holds the env.
+    const blocked = (reason: string) => log("port-back-blocked", { pr: pr.number, reason });
+    if (await conflicted(pr)) return blocked("it conflicts with main: resolve it by hand");
     const { snapshot } = await snapshotOf(pr);
     if (!snapshot.checksGreen) return;
     if (!snapshot.reviews.some((r) => logins.includes(r.login) && r.state === "APPROVED")) {
       return act("approve", { pr: pr.number }, () => merger.github.postReview(pr.number, "APPROVE", "LGTM"));
     }
-    await act("merge", { pr: pr.number }, () => merger.github.merge(pr.number));
+    try {
+      await act("merge", { pr: pr.number }, () => merger.github.merge(pr.number));
+    } catch (error) {
+      return blocked(message(error));
+    }
     await refreshMain();
   }
 

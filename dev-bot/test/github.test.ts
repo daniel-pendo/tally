@@ -45,6 +45,17 @@ test("getPr reads the base and head shas", async () => {
   assert.deepEqual([pr.head, pr.headSha, pr.base, pr.baseSha], ["h", "head1", "main", "base1"]);
 });
 
+test("getPr reads mergeable and the head repo, null when unknown", async () => {
+  const get = (over: object) => fake(() => ({ body: { ...rawPr, ...over } })).gh.getPr(5);
+  const known = await get({ mergeable: false, head: { ref: "h", repo: { full_name: "someone/tally" } } });
+  assert.deepEqual([known.mergeable, known.headRepo], [false, "someone/tally"]);
+  // GitHub is still computing mergeable, and the fork was deleted.
+  const unknown = await get({ mergeable: null, head: { ref: "h", repo: null } });
+  assert.deepEqual([unknown.mergeable, unknown.headRepo], [null, null]);
+  // The list endpoint has no mergeable field at all.
+  assert.equal((await get({})).mergeable, null);
+});
+
 test("listPrs keeps PRs with every label and reads merged from merged_at", async () => {
   // The list endpoint returns merged_at and no merged field.
   const { merged: _, ...listed } = rawPr;
@@ -120,4 +131,14 @@ test("failedChecks lists finished required failures, not pending or unrelated ru
   ];
   const { gh } = fake(() => ({ body: { check_runs: runs } }));
   assert.deepEqual(await gh.failedChecks("sha"), ["app: failure\n2 tests failed"]);
+});
+
+test("failedChecks counts every completed conclusion except success", async () => {
+  const failedFor = async (status: string, conclusion: string | null) =>
+    fake(() => ({ body: { check_runs: [{ name: "app", status, conclusion }] } })).gh.failedChecks("sha");
+  for (const conclusion of ["failure", "cancelled", "timed_out", "action_required", "startup_failure", "neutral", "stale", "skipped"]) {
+    assert.deepEqual(await failedFor("completed", conclusion), [`app: ${conclusion}`]);
+  }
+  assert.deepEqual(await failedFor("completed", "success"), []);
+  for (const status of ["queued", "in_progress", "pending"]) assert.deepEqual(await failedFor(status, null), []);
 });

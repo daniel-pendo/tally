@@ -1,4 +1,4 @@
-import { REPO } from "../config.ts";
+import { LABELS, REPO } from "../config.ts";
 import type { IssueComment, Review } from "./schedule.ts";
 
 export interface PrInfo {
@@ -8,6 +8,10 @@ export interface PrInfo {
   user: string; mergeCommitSha: string | null;
   /** The tip of the PR's branch, and of its base branch when GitHub last recorded it. */
   baseSha?: string; headSha?: string;
+  /** false: conflicts with its base. null: not known. Only getPr knows it, never listPrs. */
+  mergeable: boolean | null;
+  /** owner/name of the repo the head branch is in; null when that fork was deleted. */
+  headRepo: string | null;
 }
 export interface GithubClient {
   listPrs(opts: { state: "open" | "closed"; labels?: string[]; base?: string }): Promise<PrInfo[]>;
@@ -24,16 +28,17 @@ export interface GithubClient {
   updateBase(n: number, base: string): Promise<void>;
   ensureLabel(name: string): Promise<void>;
   checksGreen(sha: string): Promise<boolean>;
-  /** Required check runs that finished unsuccessfully; pending runs are not listed. */
+  /** Required check runs that finished with anything but success; pending runs are not listed. */
   failedChecks(sha: string): Promise<string[]>;
 }
 
 export const REQUIRED_CHECKS = ["app", "scripts", "bot", "dev-bot"] as const;
 
 interface RawPr {
-  number: number; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string; sha?: string };
+  number: number; title: string; body: string | null; head: { ref: string; sha?: string; repo?: { full_name: string } | null }; base: { ref: string; sha?: string };
   state: "open" | "closed"; merged?: boolean; merged_at?: string | null; created_at: string;
   labels: Array<{ name: string }>; user: { login: string } | null; merge_commit_sha: string | null;
+  mergeable?: boolean | null;
 }
 
 // The list endpoint has merged_at but no merged field.
@@ -44,8 +49,14 @@ const toPr = (raw: RawPr): PrInfo => ({
   mergeCommitSha: raw.merge_commit_sha,
   baseSha: raw.base.sha,
   headSha: raw.head.sha,
+  mergeable: raw.mergeable ?? null,
+  headRepo: raw.head.repo?.full_name ?? null,
   mergedAt: raw.merged_at ? new Date(raw.merged_at) : null,
 });
+
+/** Whether `pr` is our port-back of Novus PR `n`. Anyone can use the branch name in a fork, but not the label. */
+export const isPortbackOf = (pr: PrInfo, n: number): boolean =>
+  pr.head === `port-back/${n}` && pr.labels.includes(LABELS.portback) && pr.headRepo === REPO;
 
 export function makeGithub(token: string, fetchImpl: typeof fetch = fetch): GithubClient {
   async function send(method: string, path: string, body?: unknown): Promise<Response> {
@@ -172,8 +183,7 @@ export function makeGithub(token: string, fetchImpl: typeof fetch = fetch): Gith
     async failedChecks(sha) {
       const required: readonly string[] = REQUIRED_CHECKS;
       return (await checkRuns(sha))
-        .filter((run) => required.includes(run.name) && run.status === "completed"
-          && (run.conclusion === "failure" || run.conclusion === "timed_out"))
+        .filter((run) => required.includes(run.name) && run.status === "completed" && run.conclusion !== "success")
         .map((run) => [`${run.name}: ${run.conclusion}`, run.output?.title, run.output?.summary].filter(Boolean).join("\n"));
     },
   };

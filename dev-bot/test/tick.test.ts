@@ -9,6 +9,7 @@ import { materializeReverted, type FileMap } from "../lib/replicate.ts";
 import { wantsRequestChanges, type IssueComment, type Review } from "../lib/schedule.ts";
 import type { GithubClient, PrInfo } from "../lib/github.ts";
 import type { LinearIssue } from "../lib/linear.ts";
+import { REPO } from "../config.ts";
 import type { AgentOptions } from "../lib/agent.ts";
 
 const ENVS = ["dev", "scrum-ionchef"];
@@ -74,7 +75,7 @@ function world() {
       const pr: FakePr = {
         number, title: `fix: thing ${number}`, body: "", head: `dev-bot/fix-000${number}-thing`, base: "main",
         state: "open", merged: false, mergedAt: null, createdAt: new Date(START - DAY), labels: ["dev-bot"], user: "dev-a",
-        mergeCommitSha: null, reviews: [], comments: [],
+        mergeCommitSha: null, mergeable: null, headRepo: REPO, reviews: [], comments: [],
         commits: [{ sha: `aaaaaaa${number}`, message: "fix: thing", date: new Date(START - DAY) }], ...over,
       };
       w.prs.push(pr);
@@ -90,7 +91,7 @@ function world() {
     ticket(identifier = "TAL-1", state = "In Review"): LinearIssue {
       const issue = {
         id: `id-${identifier}`, identifier, title: "t", state, labels: ["Dev-Bot"],
-        description: "d", createdAt: new Date(START - DAY).toISOString(), completedAt: null,
+        description: "d", createdAt: new Date(START - DAY).toISOString(), completedAt: null, canceledAt: null,
       };
       w.tickets.push(issue);
       return issue;
@@ -105,11 +106,11 @@ const review = (state: Review["state"], at = START - DAY / 2, body = "b"): Revie
   ({ login: "review-a", state, submittedAt: new Date(at), body });
 
 function client(w: World, login: string): GithubClient {
-  const unused = () => Promise.reject(new Error("unused"));
   return {
     listPrs: async ({ state, labels = [] }) =>
-      w.prs.filter((pr) => pr.state === state && labels.every((l) => pr.labels.includes(l))).map((pr) => ({ ...pr })),
-    getPr: unused,
+      // As on GitHub, a listed PR has no mergeable value; only getPr does.
+      w.prs.filter((pr) => pr.state === state && labels.every((l) => pr.labels.includes(l))).map((pr) => ({ ...pr, mergeable: null })),
+    getPr: async (n) => ({ ...w.pr(n) }),
     createPr: async (input) => {
       w.write(`create:${input.head}`);
       const branch = w.branches[input.head]!;
@@ -246,7 +247,9 @@ test("canonical PR: comment -> request-changes -> agent fixup -> approve -> merg
   assert.ok(w.writes.includes("commit:app/src/a.ts,apps/all"));
   assert.equal(readFileSync(join(w.root, "apps/all/env.txt"), "utf8"), "all");
   assert.match(w.commitMessages[0]!, /^fix: address review feedback\n\nTicket: TAL-1\n\nCo-Authored-By:/);
-  assert.ok(w.writes.includes(`push:${second.head}:force`));
+  // The push is what triggers CI, so the base has to be main by then.
+  const retargeted = w.writes.indexOf("base:2:main");
+  assert.ok(retargeted >= 0 && retargeted < w.writes.indexOf(`push:${second.head}:force`));
   assert.equal(second.base, "main");
   assert.ok(w.writes.includes("merge:review-a:1"));
 });
@@ -442,6 +445,38 @@ test("a rebase conflict closes the PR and cancels its ticket", async () => {
   assert.equal(w.branch, "main");
 });
 
+test("a canonical PR that GitHub calls conflicted is restacked onto main", async () => {
+  const w = world();
+  // Its checks never run while it conflicts, so waiting for them would hold the stack forever.
+  const pr = w.canonical({ mergeable: false, reviews: approved() });
+  w.checksPending = true;
+  assert.deepEqual((await tick(w)).actions, [`rebase:${pr.head}`]);
+  assert.ok(w.writes.includes(`push:${pr.head}:force`));
+  assert.equal(pr.state, "open");
+});
+
+test("a conflicted canonical PR that does not rebase is closed and its descendants restacked", async () => {
+  const w = world();
+  const ticket = w.ticket();
+  const first = w.canonical({ mergeable: false });
+  const second = w.canonical({ ticket: "TAL-2", base: first.head, createdAt: FUTURE });
+  w.history[second.head] = [commitFor("one", "TAL-1"), commitFor("two", "TAL-2")];
+  w.conflicts = [first.head];
+  assert.deepEqual((await tick(w)).actions, ["close", "ticket-canceled", `rebase:${second.head}`]);
+  assert.equal(first.state, "closed");
+  assert.equal(ticket.state, "Canceled");
+  assert.ok(w.writes.includes(`drop:${second.head}:one`));
+  assert.equal(second.base, "main");
+});
+
+test("a conflicted env PR is closed, and the next tick opens a fresh sync", async () => {
+  const w = world();
+  w.folders.dev = files({ "src/a.ts": "old" });
+  w.addPr({ number: 20, labels: ["dev-bot", "env:dev"], body: "Fixup: none", mergeable: false });
+  assert.deepEqual((await tick(w)).actions, ["close"]);
+  assert.deepEqual((await tick(w)).actions, ["sync:dev"]);
+});
+
 const commitFor = (sha: string, ticket: string) => ({ sha, message: `fix: ${sha}\n\nBacklog: ${PLAIN_ID}\nTicket: ${ticket}` });
 
 /** PR1 about to be closed after two failed fixups, PR2 and PR3 stacked on it. */
@@ -542,6 +577,29 @@ test("a merged or rejected port-back releases the env", async () => {
     const w = novusDrift();
     w.addPr(portbackOf7({ state: "closed", merged, mergedAt: merged ? new Date(START - DAY) : null }));
     assert.deepEqual((await tick(w)).actions, ["sync:dev"]);
+  }
+});
+
+test("a fork's or an unlabelled port-back/<n> PR does not release the env", async () => {
+  for (const over of [{ headRepo: "someone/tally" }, { headRepo: null }, { labels: [] }]) {
+    const w = novusDrift();
+    w.addPr(portbackOf7({ state: "closed", ...over }));
+    assert.deepEqual((await tick(w)).actions, []);
+  }
+});
+
+test("a port-back PR that cannot be merged is logged and skipped, and its env stays held", async () => {
+  for (const [conflicted, mergeFails] of [[true, false], [false, true]]) {
+    const w = novusDrift();
+    w.addPr(portbackOf7({ mergeable: !conflicted }));
+    w.pr(8).reviews.push(review("APPROVED"));
+    w.mergeFails = mergeFails!;
+    const events: string[] = [];
+    const report = await runTick({ ...fakeDeps(w), log: (event) => { events.push(event); } }, { dryRun: false });
+    assert.deepEqual(report, { actions: [], errors: [] });
+    assert.ok(events.includes("port-back-blocked"));
+    assert.ok(events.includes("sync-blocked"));
+    assert.equal(w.pr(8).state, "open");
   }
 });
 

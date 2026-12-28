@@ -185,6 +185,7 @@ export async function runDaily(deps: DailyDeps, { dryRun }: { dryRun: boolean })
         issue, mode: "implement",
         maxTurns: issue.type === "feature" ? LIMITS.featureTurns : LIMITS.fixTurns,
         maxMinutes: LIMITS.issueMinutes,
+        requireBotCoverage: issue.type === "feature",
       });
       if (!result.ok) throw new Error(`${result.reason}: ${result.detail}`);
       const commit = commitMessage(issue, ticket.identifier);

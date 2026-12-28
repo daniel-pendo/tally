@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { requireEnv } from "./daily.ts";
 import { AUTHOR_EMAIL, AUTHOR_NAME, LABELS, REPO } from "./config.ts";
 import { makeGit, type Git } from "./lib/git.ts";
-import { makeGithub, type GithubClient, type PrInfo } from "./lib/github.ts";
+import { isPortbackOf, makeGithub, type GithubClient, type PrInfo } from "./lib/github.ts";
 import { isSynced, loadMaterialize, materializeFolder, readFolder } from "./lib/replicate.ts";
 
 export interface PortbackDeps {
@@ -137,7 +137,7 @@ export async function runPortback(deps: PortbackDeps, { prNumber }: { prNumber: 
 
   const branch = `port-back/${prNumber}`;
   for (const state of ["open", "closed"] as const) {
-    const found = (await github.listPrs({ state })).find((other) => other.head === branch);
+    const found = (await github.listPrs({ state })).find((other) => isPortbackOf(other, prNumber));
     if (found) return skipped(`#${found.number} already ports it back`);
   }
   // The run discards what it does not commit, which must never be someone's work.

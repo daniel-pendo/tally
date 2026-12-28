@@ -2,7 +2,7 @@ import { LINEAR_API_URL, LINEAR_TEAM_KEY } from "../config.ts";
 
 export interface LinearIssue {
   id: string; identifier: string; title: string; state: string; labels: string[];
-  description: string; completedAt: string | null; createdAt: string;
+  description: string; completedAt: string | null; canceledAt: string | null; createdAt: string;
 }
 export interface LinearClient {
   teamId(): Promise<string>;
@@ -16,18 +16,18 @@ export interface LinearClient {
   archive(issueId: string): Promise<void>;
 }
 
-const ISSUE_FIELDS = "id identifier title description createdAt completedAt state { name } labels { nodes { name } }";
+const ISSUE_FIELDS = "id identifier title description createdAt completedAt canceledAt state { name } labels { nodes { name } }";
 
 interface IssueNode {
   id: string; identifier: string; title: string; description: string | null;
-  createdAt: string; completedAt: string | null;
+  createdAt: string; completedAt: string | null; canceledAt: string | null;
   state: { name: string }; labels: { nodes: Array<{ name: string }> };
 }
 interface Named { id: string; name: string; }
 
 const toIssue = (node: IssueNode): LinearIssue => ({
   id: node.id, identifier: node.identifier, title: node.title,
-  description: node.description ?? "", createdAt: node.createdAt, completedAt: node.completedAt,
+  description: node.description ?? "", createdAt: node.createdAt, completedAt: node.completedAt, canceledAt: node.canceledAt,
   state: node.state.name, labels: node.labels.nodes.map((label) => label.name),
 });
 
@@ -170,9 +170,11 @@ export function pickedCounts(
   };
 }
 
+/** Every finished issue of the team, ours or not: they all count toward the plan's 250. */
 export function dueForArchive(issues: LinearIssue[], now: Date, retentionDays: number): LinearIssue[] {
   const cutoff = now.getTime() - retentionDays * 86_400_000;
-  return issues.filter(
-    (issue) => issue.state === "Done" && issue.completedAt !== null && Date.parse(issue.completedAt) < cutoff,
-  );
+  return issues.filter((issue) => {
+    const endedAt = issue.state === "Done" ? issue.completedAt : issue.state === "Canceled" ? issue.canceledAt : null;
+    return endedAt !== null && Date.parse(endedAt) < cutoff;
+  });
 }

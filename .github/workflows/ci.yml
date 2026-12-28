@@ -1,8 +1,8 @@
 name: CI
 
 # The four job names are the required checks on main. No base filter on
-# pull_request: the dev-bot force-pushes a stacked branch before it retargets the
-# PR's base, and a filtered trigger would skip CI for that push.
+# pull_request: stacked dev-bot PRs target another PR's branch until they are
+# restacked onto main, and need CI before that too.
 on:
   pull_request:
   push:

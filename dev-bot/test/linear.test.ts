@@ -4,7 +4,7 @@ import { makeLinear, pickedCounts, dueForArchive, type LinearIssue } from "../li
 
 const issue = (over: Partial<LinearIssue>): LinearIssue => ({
   id: "i", identifier: "TAL-1", title: "t", state: "Done", labels: [], description: "",
-  completedAt: null, createdAt: "2026-12-20T00:00:00.000Z", ...over,
+  completedAt: null, canceledAt: null, createdAt: "2026-12-20T00:00:00.000Z", ...over,
 });
 
 test("pickedCounts counts dev-bot issues per type label, archived included", () => {
@@ -28,10 +28,20 @@ test("dueForArchive picks Done issues completed before the retention cutoff only
   assert.deepEqual(dueForArchive(issues, now, 7).map((i) => i.id), ["old"]);
 });
 
+test("dueForArchive also picks old Canceled issues, with or without the bot label", () => {
+  const issues = [
+    issue({ id: "old", state: "Canceled", labels: ["dev-bot"], canceledAt: "2026-12-20T12:00:00Z" }),
+    issue({ id: "old-other", state: "Canceled", canceledAt: "2026-12-20T12:00:00Z" }),
+    issue({ id: "recent", state: "Canceled", canceledAt: "2026-12-27T12:00:00Z" }),
+    issue({ id: "reopened", state: "In Progress", canceledAt: "2026-12-01T00:00:00Z" }),
+  ];
+  assert.deepEqual(dueForArchive(issues, new Date("2026-12-28T12:00:00Z"), 7).map((i) => i.id), ["old", "old-other"]);
+});
+
 test("issues() sends the raw key, includeArchived and follows pagination", async () => {
   const pages = [
     { data: { issues: { nodes: [{ id: "1", identifier: "TAL-1", title: "t", state: { name: "Done" }, labels: { nodes: [] }, description: "", completedAt: null, createdAt: "x" }], pageInfo: { hasNextPage: true, endCursor: "c1" } } } },
-    { data: { issues: { nodes: [{ id: "2", identifier: "TAL-2", title: "t2", state: { name: "Done" }, labels: { nodes: [{ name: "dev-bot" }] }, description: "", completedAt: null, createdAt: "x" }], pageInfo: { hasNextPage: false, endCursor: null } } } },
+    { data: { issues: { nodes: [{ id: "2", identifier: "TAL-2", title: "t2", state: { name: "Canceled" }, labels: { nodes: [{ name: "dev-bot" }] }, description: "", completedAt: null, canceledAt: "y", createdAt: "x" }], pageInfo: { hasNextPage: false, endCursor: null } } } },
   ];
   const calls: Array<{ auth: string | null; body: string }> = [];
   const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -43,6 +53,8 @@ test("issues() sends the raw key, includeArchived and follows pagination", async
   assert.equal(all.length, 2);
   assert.equal(all[1].labels[0], "dev-bot");
   assert.equal(calls[0].auth, "lin_api_x");
+  assert.equal(all[1].canceledAt, "y");
+  assert.match(calls[0].body, /canceledAt/);
   assert.match(calls[0].body, /includeArchived/);
   assert.match(calls[1].body, /"after":"c1"/);
 });

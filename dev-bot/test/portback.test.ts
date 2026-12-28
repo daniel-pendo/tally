@@ -114,6 +114,7 @@ function scenario(
   const pr: PrInfo = {
     number: 7, title: "Track events", body: "", head: opts.head ?? "novus/track-events", base: "main",
     state: "closed", merged: true, createdAt: new Date(), labels: [], user: "novus", mergeCommitSha: mergeSha,
+    mergeable: null, headRepo: "daniel-pendo/tally",
     baseSha, headSha: opts.noHeadRef ? "0".repeat(40) : headSha,
   };
   const prs: PrInfo[] = [];
@@ -239,6 +240,18 @@ test("runPortback does nothing when a port-back PR already exists, open or close
     const result = await s.port();
     assert.equal(result.opened, null);
     assert.equal(s.prs.length, 1);
+  }
+});
+
+test("a fork's or an unlabelled port-back/<n> PR does not count as the port-back", async () => {
+  for (const over of [{ headRepo: "someone/tally" }, { headRepo: null }, { labels: ["dev-bot"] }]) {
+    const s = scenario({ "apps/dev/src/features/x.tsx": "x\n" });
+    await s.port();
+    Object.assign(s.prs[0]!, over);
+    s.run(["checkout", "main"]);
+    s.run(["branch", "-D", "port-back/7"]);
+    assert.deepEqual(await s.port(), { opened: 8 });
+    assert.equal(s.prs.length, 2);
   }
 });
 
