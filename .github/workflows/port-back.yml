@@ -1,0 +1,45 @@
+name: Port Back
+
+# Carries a merged Novus PR's change from apps/<env>/ back to app/. Install PRs
+# are skipped: their wiring is dropped by design.
+on:
+  pull_request:
+    types: [closed]
+
+# Every dev-bot workflow writes to the same branches and PRs, so they run one at a
+# time. `queue: max` keeps every waiting run: by default a newer one replaces the
+# pending one, and a port-back dropped that way holds its env until re-run by hand.
+concurrency:
+  group: dev-bot
+  cancel-in-progress: false
+  queue: max
+
+# The job token only reads. Writes go through the bot accounts' tokens.
+permissions:
+  contents: read
+
+jobs:
+  port-back:
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'novus/') &&
+      !startsWith(github.event.pull_request.head.ref, 'novus/install-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # The bot rebases, leases force-pushes and diffs old commits.
+          fetch-depth: 0
+          # Pushes pass their own token, so none is left in .git for other code to read.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: dev-bot
+      - run: npx tsx portback.ts --pr ${{ github.event.pull_request.number }}
+        working-directory: dev-bot
+        env:
+          BOT_AUTHOR_TOKEN: ${{ secrets.BOT_AUTHOR_TOKEN }}

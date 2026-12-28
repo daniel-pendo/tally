@@ -1,0 +1,58 @@
+name: Dev Bot Daily
+
+# Picks 1 feature + 3 fixes from the backlog and opens their canonical PRs.
+# 60 minutes: four issues of up to 10 minutes each, plus checks.
+on:
+  schedule:
+    - cron: "37 13 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print what would happen and write nothing."
+        required: false
+        type: boolean
+        default: false
+
+# Every dev-bot workflow writes to the same branches and PRs, so they run one at a
+# time. `queue: max` keeps every waiting run: by default a newer one replaces the
+# pending one, and a port-back dropped that way holds its env until re-run by hand.
+concurrency:
+  group: dev-bot
+  cancel-in-progress: false
+  queue: max
+
+# The job token only reads. Writes go through the bot accounts' tokens.
+permissions:
+  contents: read
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The bot rebases, leases force-pushes and diffs old commits.
+          fetch-depth: 0
+          # Pushes pass their own token, so none is left in .git for other code to read.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: app
+      - run: npm ci
+        working-directory: bot
+      - run: npm ci
+        working-directory: dev-bot
+      - run: npx tsx daily.ts
+        working-directory: dev-bot
+        env:
+          FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          BOT_AUTHOR_TOKEN: ${{ secrets.BOT_AUTHOR_TOKEN }}
+          BOT_REVIEWER_A_TOKEN: ${{ secrets.BOT_REVIEWER_A_TOKEN }}
+          BOT_REVIEWER_B_TOKEN: ${{ secrets.BOT_REVIEWER_B_TOKEN }}
+          DEV_BOT_MODEL_FEATURE: ${{ vars.DEV_BOT_MODEL_FEATURE }}
+          DEV_BOT_MODEL_FIX: ${{ vars.DEV_BOT_MODEL_FIX }}
+          DEV_BOT_DRY_RUN: ${{ inputs.dry_run }}
