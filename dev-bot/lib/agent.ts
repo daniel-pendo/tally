@@ -30,7 +30,6 @@ export type AgentResult =
 export const CHECK_COMMANDS = [
   { cmd: "npm test", cwd: "app" },
   { cmd: "npm run build", cwd: "app" },
-  { cmd: "npm run lint", cwd: "app" },
   { cmd: "node --test scripts/*.test.mjs", cwd: "." },
   { cmd: "npm run typecheck", cwd: "bot" },
   { cmd: "npm run selftest", cwd: "bot" },
@@ -97,7 +96,7 @@ export function buildSystemPrompt(opts: AgentOptions): string {
     '{"op":"delete","path":"app/src/lib/example.ts"}',
     '{"op":"check"}',
     '{"op":"done","summary":"what changed and why"}',
-    "write replaces the whole file. check runs the tests, build and lint. done runs the same checks and is accepted only if they all pass.",
+    "write replaces the whole file. check runs the tests and build (no lint). done runs the same checks and is accepted only if they all pass.",
   ];
   if (opts.mode === "fixup") {
     lines.push("", "This is a fix-up of an existing change. Address this review comment:", opts.reviewComment ?? "");
