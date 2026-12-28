@@ -8,7 +8,7 @@ import {
 } from "./config.ts";
 import { pickNext, validateBacklog, type BacklogIssue } from "./backlog/schema.ts";
 import { CHECK_COMMANDS, isAllowedWrite, runAgent, type AgentOptions, type AgentResult } from "./lib/agent.ts";
-import { chat, type ChatMessage, type Env } from "./lib/fireworks.ts";
+import { chatDetailed, type ChatMessage, type Env } from "./lib/fireworks.ts";
 import { makeGit, type Git } from "./lib/git.ts";
 import { makeGithub, type GithubClient } from "./lib/github.ts";
 import { dueForArchive, makeLinear, pickedCounts, type LinearClient, type LinearIssue } from "./lib/linear.ts";
@@ -273,7 +273,7 @@ export function makeChat(
   // The signal covers reading the body too.
   const timed: typeof fetch = (url, init) => fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   return (messages: ChatMessage[]) =>
-    chat(apiKey, { model: MODELS[type], effort: EFFORT[type], maxTokens: LIMITS.maxTokens, messages }, timed);
+    chatDetailed(apiKey, { model: MODELS[type], effort: EFFORT[type], maxTokens: LIMITS.maxTokens, messages }, timed);
 }
 
 export function requireEnv(name: string): string {

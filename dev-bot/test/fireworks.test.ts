@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chat, FireworksError } from "../lib/fireworks.ts";
+import { chat, chatDetailed, FireworksError } from "../lib/fireworks.ts";
 
 function fakeFetch(status: number, body: unknown, captured: { url?: string; init?: RequestInit } = {}) {
   return (async (url: string | URL | Request, init?: RequestInit) => {
@@ -32,6 +32,12 @@ test("chat throws FireworksError with status and body on non-2xx", async () => {
     chat("k", { model: "m", effort: "low", maxTokens: 1, messages: [] }, fakeFetch(404, { error: "model not found" })),
     (e: unknown) => e instanceof FireworksError && e.status === 404 && e.body.includes("model not found"),
   );
+});
+
+test("chatDetailed keeps finish_reason so a truncated reply is distinguishable", async () => {
+  const reply = await chatDetailed("k", { model: "m", effort: "low", maxTokens: 1, messages: [] },
+    fakeFetch(200, { choices: [{ message: { content: '{"op":"write"' }, finish_reason: "length" }] }));
+  assert.deepEqual(reply, { content: '{"op":"write"', finishReason: "length" });
 });
 
 test("chat throws when the response has no content", async () => {

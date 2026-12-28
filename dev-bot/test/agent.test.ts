@@ -50,7 +50,7 @@ async function results(files: Record<string, string>, ops: object[], opts: Parti
   const seen: string[] = [];
   const res = await runAgent({
     root,
-    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    chat: async (m) => { seen.push(m.at(-1)!.content); return { content: replies.shift()! }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: ops.length + 1, maxMinutes: 5, ...opts });
   return { res, seen: seen.slice(1), file: (path: string) => readFileSync(join(root, path), "utf8") };
@@ -160,7 +160,7 @@ test("runAgent applies read/write ops and succeeds on green done", async () => {
   const seen: string[] = [];
   const deps: AgentDeps = {
     root,
-    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    chat: async (m) => { seen.push(m.at(-1)!.content); return { content: replies.shift()! }; },
     run: async () => ({ code: 0, output: "ok" }),
   };
   const res = await runAgent(deps, {
@@ -178,7 +178,7 @@ test("runAgent feeds an invalid reply back and continues", async () => {
   const seen: string[] = [];
   const res = await runAgent({
     root,
-    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    chat: async (m) => { seen.push(m.at(-1)!.content); return { content: replies.shift()! }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
   assert.equal(res.ok, true);
@@ -191,7 +191,7 @@ test("runAgent rejects escaping writes and feeds the error back", async () => {
   const seen: string[] = [];
   const res = await runAgent({
     root,
-    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    chat: async (m) => { seen.push(m.at(-1)!.content); return { content: replies.shift()! }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
   assert.equal(res.ok, true);
@@ -204,12 +204,30 @@ test("runAgent stops at the turn cap when checks keep failing", async () => {
   let turns = 0;
   const res = await runAgent({
     root,
-    chat: async () => { turns++; return '{"op":"done","summary":"s"}'; },
+    chat: async () => { turns++; return { content: '{"op":"done","summary":"s"}' }; },
     run: async () => ({ code: 1, output: "lint error" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 3, maxMinutes: 5 });
   assert.equal(res.ok, false);
   assert.equal(turns, 3);
   assert.equal(res.ok === false && res.reason, "turn-cap");
+  assert.match(res.ok === false ? res.detail : "", /Last reply: .*done/); // the failure carries the last reply
+});
+
+test("a reply cut off at the output limit tells the model to send a smaller edit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-"));
+  const replies = [
+    { content: '{"op":"write","path":"app/src/x.ts","content":"aaaa', finishReason: "length" },
+    { content: '{"op":"done","summary":"s"}', finishReason: "stop" },
+  ];
+  const seen: string[] = [];
+  const res = await runAgent({
+    root,
+    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    run: async () => ({ code: 0, output: "ok" }),
+  }, { issue: { id: "feat-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
+  assert.equal(res.ok, true);
+  assert.match(seen[1], /cut off at the output limit/);
+  assert.match(seen[1], /smaller JSON op/);
 });
 
 test("fixup mode includes the review comment in the first user message", async () => {
@@ -217,7 +235,7 @@ test("fixup mode includes the review comment in the first user message", async (
   let first = "";
   const res = await runAgent({
     root,
-    chat: async (m) => { first ||= m[1].content; return '{"op":"done","summary":"s"}'; },
+    chat: async (m) => { first ||= m[1].content; return { content: '{"op":"done","summary":"s"}' }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "feat-0001", title: "t", body: "b" }, mode: "fixup", reviewComment: "Please add a test", maxTurns: 5, maxMinutes: 5 });
   assert.equal(res.ok, true);
@@ -230,7 +248,7 @@ test("runAgent turns a filesystem error into feedback instead of throwing", asyn
   const seen: string[] = [];
   const res = await runAgent({
     root,
-    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    chat: async (m) => { seen.push(m.at(-1)!.content); return { content: replies.shift()! }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
   assert.equal(res.ok, true);
@@ -245,7 +263,7 @@ test("runAgent does not read under .git/", async () => {
   const seen: string[] = [];
   await runAgent({
     root,
-    chat: async (m) => { seen.push(m.at(-1)!.content); return replies.shift()!; },
+    chat: async (m) => { seen.push(m.at(-1)!.content); return { content: replies.shift()! }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 5, maxMinutes: 5 });
   assert.match(seen[1], /not allowed/i);
@@ -258,7 +276,7 @@ test("runAgent stops at the time cap", async () => {
   const res = await runAgent({
     root,
     now: () => new Date(ms),
-    chat: async () => { ms += 90_000; return '{"op":"list"}'; },
+    chat: async () => { ms += 90_000; return { content: '{"op":"list"}' }; },
     run: async () => ({ code: 0, output: "ok" }),
   }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 10, maxMinutes: 1 });
   assert.equal(res.ok === false && res.reason, "time-cap");
