@@ -9,9 +9,11 @@ export type AgentOp =
   | { op: "write"; path: string; content: string }
   | { op: "delete"; path: string } | { op: "check" } | { op: "done"; summary: string };
 
+export interface AgentChatReply { content: string; finishReason?: string | null; }
+
 export interface AgentDeps {
   root: string;
-  chat: (messages: ChatMessage[]) => Promise<string>;
+  chat: (messages: ChatMessage[]) => Promise<AgentChatReply>;
   run: (command: string, cwd: string) => Promise<{ code: number; output: string }>;
   now?: () => Date;
 }
@@ -111,6 +113,7 @@ export function buildSystemPrompt(opts: AgentOptions): string {
     `read returns at most ${LIMITS.readChars} characters, starting at offset (default 0), after a header line "[chars <start>-<end> of <total>]" that is not part of the file. Page through a bigger file by raising offset.`,
     "edit replaces old with new. old must occur exactly once in the file, so include enough surrounding text to make it unique.",
     `write creates a file or replaces all of it. An existing file over ${LIMITS.readChars} characters can only be changed with edit. Prefer edit for any small change, since a reply is limited to about ${LIMITS.maxTokens} tokens.`,
+    "Keep every reply small: one op per reply, and for a large change send several edit ops instead of one big one — a reply cut off at the output limit is rejected.",
     "check runs the tests, build and lint. done runs the same checks and is accepted only if they all pass.",
   ];
   if (opts.requireBotCoverage) {
@@ -235,13 +238,20 @@ export async function runAgent(deps: AgentDeps, opts: AgentOptions): Promise<Age
   const touched = new Set<string>();
   let turns = 0;
   let detail = "";
+  let lastReply = "";
+  const failure = (reason: "turn-cap" | "time-cap"): AgentResult => ({
+    ok: false, reason, turns, detail: `${detail} Last reply: ${lastReply.slice(-300).replace(/\s+/g, " ")}`,
+  });
   while (turns < opts.maxTurns) {
-    if (now().getTime() - start > opts.maxMinutes * 60_000) return { ok: false, reason: "time-cap", turns, detail };
+    if (now().getTime() - start > opts.maxMinutes * 60_000) return failure("time-cap");
     const reply = await deps.chat(messages);
     turns++;
-    const parsed = parseOp(reply);
+    lastReply = reply.content;
+    const parsed = parseOp(reply.content);
     if (!parsed.ok) {
-      detail = `Invalid reply: ${parsed.error}. Reply with one JSON object.`;
+      detail = reply.finishReason === "length"
+        ? "Your reply was cut off at the output limit (finish_reason=length). Reply with a smaller JSON op: split a big change into several edit ops, each with under ~2000 characters of new text."
+        : `Invalid reply: ${parsed.error}. Reply with one JSON object.`;
     } else if (parsed.op.op === "done") {
       const missing = opts.requireBotCoverage ? missingCoverage(touched) : [];
       if (missing.length) {
@@ -258,7 +268,7 @@ export async function runAgent(deps: AgentDeps, opts: AgentOptions): Promise<Age
         detail = `Error: ${(err as Error).message}`;
       }
     }
-    messages.push({ role: "assistant", content: reply }, { role: "user", content: detail });
+    messages.push({ role: "assistant", content: reply.content }, { role: "user", content: detail });
   }
-  return { ok: false, reason: "turn-cap", turns, detail };
+  return failure("turn-cap");
 }

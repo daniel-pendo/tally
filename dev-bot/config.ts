@@ -19,8 +19,8 @@ export const MODELS = {
 } as const;
 export const EFFORT = { feature: "medium", fix: "low" } as const;
 export const LIMITS = {
-  featureTurns: 30, fixTurns: 20, fixupTurns: 12, issueMinutes: 10,
-  fixupAttempts: 2, orphanHours: 2, maxTokens: 8192, readChars: 40_000, outputChars: 4_000,
+  featureTurns: 40, fixTurns: 20, fixupTurns: 12, issueMinutes: 10,
+  fixupAttempts: 2, orphanHours: 2, maxTokens: 16384, readChars: 40_000, outputChars: 4_000,
 } as const;
 export const DELAYS = {
   comment: [15, 90], requestChanges: [30, 120], approve: [15, 60],
