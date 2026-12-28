@@ -4,7 +4,7 @@
 `DEV_BOT_PORTBACK_SINCE`, then let the crons run. Run every `gh` command as the repo owner.
 
 **Lint must pass first.** `cd app && npm run lint` failed with 12 errors when this was written
-(mostly `react-hooks/set-state-in-effect` and `react-hooks/incompatible-library`). Until it passes,
+(`react-hooks/set-state-in-effect` and `react-refresh/only-export-components`). Until it passes,
 the required `app` check is red on every PR and the agent's own check fails every issue.
 
 **Before merging the dev-bot to `main`:** the two crons start as soon as the workflows land there.
