@@ -23,8 +23,7 @@ export function useGoals(workspaceId: string): UseGoalsReturn {
   const [goals, setGoals] = useState<Goal[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const reload = useCallback(async () => {
-    setIsLoading(true);
+  const fetchGoals = useCallback(async () => {
     try {
       setGoals(await getGoalsByWorkspaceId(workspaceId));
     } finally {
@@ -32,9 +31,14 @@ export function useGoals(workspaceId: string): UseGoalsReturn {
     }
   }, [workspaceId]);
 
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    await fetchGoals();
+  }, [fetchGoals]);
+
   useEffect(() => {
-    reload();
-  }, [reload]);
+    void fetchGoals();
+  }, [fetchGoals]);
 
   useDataChanged(reload);
 

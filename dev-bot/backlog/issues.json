@@ -1,0 +1,42 @@
+[
+  {
+    "id": "feat-0001", "type": "feature", "area": "transactions", "size": "M",
+    "title": "Add a Duplicate action to each transaction row",
+    "body": "Problem: re-entering a repeat purchase means filling in the whole form again.\nAcceptance: the row Actions menu gains a \"Duplicate\" item between Edit and Delete that saves a copy of the transaction dated today and shows the toast \"Transaction duplicated\". Attachments are not copied. Existing text and roles stay as they are; no new dependencies.\nUsage-bot coverage: add a bot action that duplicates one of its own transactions from the row menu, and document it in docs/ui-map.md."
+  },
+  {
+    "id": "feat-0002", "type": "feature", "area": "goals", "size": "M",
+    "title": "Show the total saved across all goals on the Goals page",
+    "body": "Problem: progress is visible per goal only, so there is no overall picture.\nAcceptance: above the goal cards, add a summary labelled \"Across all goals\" with the total saved and the total target in the workspace currency and locale; hide it when there are no goals. No existing text or roles change; no new dependencies.\nUsage-bot coverage: add a step to the bot's goals visit that asserts the summary is visible, and document it in docs/ui-map.md."
+  },
+  {
+    "id": "fix-0001", "type": "fix", "area": "transactions", "size": "S",
+    "title": "Search transactions by notes as well as description",
+    "body": "Problem: the search box on the Transactions page matches only the description, so text written in Notes cannot be found.\nAcceptance: a case-insensitive match on either description or notes keeps the row. The placeholder and label of the search box do not change; add a unit test."
+  },
+  {
+    "id": "fix-0002", "type": "fix", "area": "settings", "size": "S",
+    "title": "Quote category names in the CSV export",
+    "body": "Problem: Export CSV quotes Description and Notes but not Category, so a category named \"Food, drink\" shifts every later column.\nAcceptance: the category value is quoted and its quotes are doubled, the same way as Description; add a unit test with a comma and a quote in the category name."
+  },
+  {
+    "id": "fix-0003", "type": "fix", "area": "goals", "size": "S",
+    "title": "Never show 100% saved on a goal that is not reached",
+    "body": "Problem: the goal card rounds the ratio, so 1,996 of 2,000 reads \"100% saved\" while money is still to go.\nAcceptance: an incomplete goal shows at most 99%; a reached goal still shows 100%. Add a unit test. The \"% saved\" wording does not change."
+  },
+  {
+    "id": "fix-0004", "type": "fix", "area": "quick-add", "size": "S",
+    "title": "Say that a category is missing when Quick Add cannot save",
+    "body": "Problem: with an amount typed but no category resolved, the footer still says \"include an amount to save\", and Enter does nothing.\nAcceptance: when the amount is present and the category is not, the footer says \"pick a category to save\"; the other footer texts stay as they are. Update docs/ui-map.md, and the bot if it reads the footer."
+  },
+  {
+    "id": "fix-0005", "type": "fix", "area": "goals", "size": "S",
+    "title": "Show the full goal name on hover when it is truncated",
+    "body": "Problem: long goal names are cut off on the goal card with no way to read the rest.\nAcceptance: the truncated name carries a title attribute holding the full name. Visible text and accessible names of buttons do not change."
+  },
+  {
+    "id": "fix-0006", "type": "fix", "area": "goals", "size": "S",
+    "title": "Stop the contribution note at its 200-character limit",
+    "body": "Problem: the Note field in the Add money dialog accepts more than 200 characters and only rejects them on submit.\nAcceptance: the input has maxLength 200, matching the schema. The label and placeholder do not change."
+  }
+]

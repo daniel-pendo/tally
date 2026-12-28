@@ -11,7 +11,8 @@ drives the deployed app to generate realistic Pendo analytics data.
 | `apps/<env>/`, `apps/all/` | **Generated** from `app/` + `envs.json`. Never hand-edit; run `node scripts/materialize.mjs` and commit the result. |
 | `scripts/fanout/` | Source of the `apps/all/`-only Pendo boot |
 | `bot/` | Usage bot, run by `.github/workflows/usage-bot.yml` |
-| `docs/runbooks/` | Vercel setup and per-env Novus onboarding |
+| `dev-bot/` | AI dev bot: backlog → canonical PR → env sync PRs → reviews/merge, plus port-back. See `docs/runbooks/dev-bot.md` |
+| `docs/runbooks/` | Vercel setup, per-env Novus onboarding and dev-bot operations |
 
 A change merged straight into `apps/<env>/` (a Novus PR) is lost at the next materialize unless it
 is ported to `app/` first: see `docs/runbooks/novus-onboarding.md`.

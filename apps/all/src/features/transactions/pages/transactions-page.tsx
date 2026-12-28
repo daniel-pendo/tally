@@ -34,16 +34,15 @@ export function TransactionsPage() {
   // Keyed on a stable string: `transactions` is a fresh array each render,
   // and depending on it directly would re-run this effect forever.
   const transactionIdsKey = transactions.map((t) => t.id).join(",");
-  const refreshAttachmentCounts = useCallback(async () => {
-    if (!transactionIdsKey) {
-      setAttachmentCounts(new Map());
-      return;
-    }
-    setAttachmentCounts(await getAttachmentCounts(transactionIdsKey.split(",")));
+  const refreshAttachmentCounts = useCallback(() => {
+    const ids = transactionIdsKey ? transactionIdsKey.split(",") : [];
+    return getAttachmentCounts(ids).then((counts) => {
+      setAttachmentCounts(counts);
+    });
   }, [transactionIdsKey]);
 
   useEffect(() => {
-    refreshAttachmentCounts();
+    void refreshAttachmentCounts();
   }, [refreshAttachmentCounts]);
   const [filters, setFilters] = useState<TransactionFilters>({
     search: "",

@@ -1,0 +1,70 @@
+name: Dev Bot Backlog
+
+# Regenerates dev-bot/backlog/issues.json and opens it as a PR. It replaces the
+# whole file, so run it only before the first daily run: the daily run finds its
+# place in the backlog by counting tickets.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Number of issues to ask the model for."
+        required: false
+        type: string
+        default: "1000"
+
+# Every dev-bot workflow writes to the same branches and PRs, so they run one at a
+# time. `queue: max` keeps every waiting run: by default a newer one replaces the
+# pending one, and a port-back dropped that way holds its env until re-run by hand.
+concurrency:
+  group: dev-bot
+  cancel-in-progress: false
+  queue: max
+
+# The job token only reads. Writes go through the bot accounts' tokens.
+permissions:
+  contents: read
+
+jobs:
+  backlog:
+    runs-on: ubuntu-latest
+    # 1000 issues are 40 model calls of 25.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The bot rebases, leases force-pushes and diffs old commits.
+          fetch-depth: 0
+          # Pushes pass their own token, so none is left in .git for other code to read.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: dev-bot
+      - name: Generate
+        working-directory: dev-bot
+        env:
+          FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
+          DEV_BOT_MODEL_FEATURE: ${{ vars.DEV_BOT_MODEL_FEATURE }}
+          COUNT: ${{ inputs.count }}
+        run: npx tsx backlog/generate.ts --out backlog/issues.json --count "$COUNT"
+      - name: Open a PR
+        env:
+          BOT_AUTHOR_TOKEN: ${{ secrets.BOT_AUTHOR_TOKEN }}
+          GH_TOKEN: ${{ secrets.BOT_AUTHOR_TOKEN }}
+        run: |
+          # The commit identity is the one the bot uses everywhere else.
+          identity=$(cd dev-bot && npx tsx -e 'import { AUTHOR_NAME, AUTHOR_EMAIL } from "./config.ts"; console.log(`${AUTHOR_NAME}\n${AUTHOR_EMAIL}`)')
+          git checkout -b dev-bot/backlog
+          git add dev-bot/backlog/issues.json
+          git -c user.name="$(sed -n 1p <<<"$identity")" -c user.email="$(sed -n 2p <<<"$identity")" \
+            commit -m "regenerate dev-bot backlog" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
+          # Forced, so that a re-run replaces an unmerged backlog branch.
+          git push --force "https://x-access-token:${BOT_AUTHOR_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dev-bot/backlog
+          gh label create dev-bot --color 5319e7 --force
+          gh label create backlog --color 5319e7 --force
+          if [ -z "$(gh pr list --head dev-bot/backlog --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head dev-bot/backlog --label dev-bot --label backlog \
+              --title "regenerate dev-bot backlog" \
+              --body $'Regenerated dev-bot/backlog/issues.json.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+          fi

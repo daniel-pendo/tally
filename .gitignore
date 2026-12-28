@@ -8,3 +8,4 @@ bot/failures
 .env*.local
 .DS_Store
 .superpowers/
+.worktrees/

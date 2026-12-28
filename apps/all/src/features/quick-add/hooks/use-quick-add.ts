@@ -29,21 +29,35 @@ export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddRetu
   const [overrideCategory, setOverrideCategory] = useState<Category | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Lazy-load history on first open; reset the input each time it opens.
+  // Clear the draft whenever the palette closes, however it was closed —
+  // esc, overlay, or the Cmd/Ctrl-K shortcut, which toggles `open` directly.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) {
+      setInput("");
+      setOverrideCategory(null);
+    }
+  }
+
+  // Lazy-load history on first open. The draft is also cleared on save, so
+  // every open starts empty.
   useEffect(() => {
-    if (!open) return;
-    setInput("");
-    setOverrideCategory(null);
-    if (hasLoaded) return;
+    if (!open || hasLoaded) return;
+    let active = true;
     (async () => {
       const [txs, cats] = await Promise.all([
         getTransactionsByWorkspaceId(workspaceId),
         getCategoriesByWorkspaceId(workspaceId),
       ]);
+      if (!active) return;
       setTransactions(txs);
       setCategories(cats);
       setHasLoaded(true);
     })();
+    return () => {
+      active = false;
+    };
   }, [open, hasLoaded, workspaceId]);
 
   const parsed = useMemo(

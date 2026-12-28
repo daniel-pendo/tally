@@ -32,8 +32,7 @@ export function useBudgets(workspaceId: string): UseBudgetsReturn {
   const [rows, setRows] = useState<BudgetRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const reload = useCallback(async () => {
-    setIsLoading(true);
+  const fetchAll = useCallback(async () => {
     try {
       const [buds, cats, txs] = await Promise.all([
         getBudgetsByWorkspaceId(workspaceId),
@@ -64,9 +63,14 @@ export function useBudgets(workspaceId: string): UseBudgetsReturn {
     }
   }, [workspaceId]);
 
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    await fetchAll();
+  }, [fetchAll]);
+
   useEffect(() => {
-    reload();
-  }, [reload]);
+    void fetchAll();
+  }, [fetchAll]);
 
   useDataChanged(reload);
 
