@@ -16,6 +16,10 @@ export interface Git {
   discard(): Promise<void>;
   push(branch: string, opts?: { force?: boolean }): Promise<void>;
   rebaseOnto(branch: string, onto: string): Promise<void>;
+  /** Removes one commit from a linear branch, replaying the commits after it. */
+  dropCommit(branch: string, sha: string): Promise<void>;
+  /** The commits in `range`, oldest first. */
+  log(range: string): Promise<Array<{ sha: string; message: string }>>;
   mergeFast(branch: string): Promise<void>;
   diffNameOnly(a: string, b: string, pathspec?: string): Promise<string[]>;
   show(ref: string, path: string): Promise<string>;
@@ -45,6 +49,16 @@ export function makeGit(root: string, identity: GitIdentity, pushUrl: string): G
   async function changedFiles(): Promise<string[]> {
     const out = await git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames");
     return out.split("\0").filter(Boolean).map((entry) => entry.slice(3));
+  }
+
+  async function rebase(...args: string[]): Promise<void> {
+    try {
+      await git("rebase", ...args);
+    } catch (error) {
+      // A half-finished rebase would break every later git call in the run.
+      await git("rebase", "--abort").catch(() => {});
+      throw error;
+    }
   }
 
   return {
@@ -93,13 +107,17 @@ export function makeGit(root: string, identity: GitIdentity, pushUrl: string): G
       await git("update-ref", tracking, `refs/heads/${branch}`);
     },
     async rebaseOnto(branch, onto) {
-      try {
-        await git("rebase", onto, branch);
-      } catch (error) {
-        // A half-finished rebase would break every later git call in the run.
-        await git("rebase", "--abort").catch(() => {});
-        throw error;
-      }
+      await rebase(onto, branch);
+    },
+    async dropCommit(branch, sha) {
+      await rebase("--onto", `${sha}^`, sha, branch);
+    },
+    async log(range) {
+      const out = await git("log", "-z", "--reverse", "--format=%H%n%B", range);
+      return out.split("\0").filter(Boolean).map((entry) => {
+        const end = entry.indexOf("\n");
+        return { sha: entry.slice(0, end), message: entry.slice(end + 1) };
+      });
     },
     async mergeFast(branch) {
       await git("merge", "--ff-only", branch);

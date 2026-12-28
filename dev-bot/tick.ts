@@ -64,6 +64,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 const byNumber = (a: PrInfo, b: PrInfo) => a.number - b.number;
 const envOf = (pr: PrInfo): string | undefined => pr.labels.find((label) => label.startsWith("env:"))?.slice(4);
 const unmergeable = (error: unknown) => /not mergeable|merge conflict/i.test(message(error));
+/** Every canonical commit names its ticket, which survives the rebases that change its sha. */
+const ticketOf = (commit: { message: string }): string | undefined => /^Ticket: (TAL-\d+)$/m.exec(commit.message)?.[1];
 const EVENTS = { comment: "COMMENT", "request-changes": "REQUEST_CHANGES", approve: "APPROVE" } as const;
 const POOLS = { comment: COMMENT_POOL, "request-changes": REQUEST_CHANGES_POOL, approve: APPROVE_POOL } as const;
 
@@ -72,6 +74,9 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   const [merger] = deps.reviewers as [Reviewer, ...Reviewer[]];
   const logins = deps.reviewers.map((reviewer) => reviewer.login);
   const report: TickReport = { actions: [], errors: [] };
+  // Canonical PRs closed during this tick, and the tickets of all that never merged.
+  const closed = new Set<number>();
+  const dropped = new Set<string>();
 
   async function act(action: string, fields: Record<string, unknown>, write: () => Promise<unknown>): Promise<void> {
     log("action", { action, dryRun, ...fields });
@@ -131,21 +136,33 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     return (await linear.issues(false)).find((issue) => issue.identifier === identifier);
   }
 
-  async function closeAndCancel(pr: PrInfo, reason: string): Promise<void> {
+  /** Closes a canonical PR for good. Its descendants still carry its commit until they are restacked. */
+  async function closeCanonical(pr: PrInfo, reason: string): Promise<void> {
     await act("close", { pr: pr.number, reason }, () => github.closePr(pr.number));
-    const ticket = await ticketFor(parsePrRefs(pr.body).ticket);
-    if (!ticket) return;
-    await act("ticket-canceled", { ticket: ticket.identifier }, async () => {
-      await linear.setState(ticket.id, "Canceled");
-      await linear.comment(ticket.id, `Canceled: PR #${pr.number} closed, ${reason}`);
+    closed.add(pr.number);
+    const identifier = parsePrRefs(pr.body).ticket;
+    if (identifier) dropped.add(identifier);
+    // A Linear failure here must not leave the descendants unrestacked.
+    await guard(`cancel ${identifier}`, async () => {
+      const ticket = await ticketFor(identifier);
+      if (!ticket) return;
+      await act("ticket-canceled", { ticket: ticket.identifier }, async () => {
+        await linear.setState(ticket.id, "Canceled");
+        await linear.comment(ticket.id, `Canceled: PR #${pr.number} closed, ${reason}`);
+      });
     });
   }
 
-  /** Moves a canonical branch onto main; a conflict closes it, so the stack cannot wedge. */
-  async function restack(pr: PrInfo, closed: Set<number>): Promise<void> {
+  const carriesDropped = (commit: { message: string }) => dropped.has(ticketOf(commit) ?? "");
+
+  /** Moves a canonical branch onto main without any closed PR's commits; a conflict closes it too. */
+  async function restackOne(pr: PrInfo): Promise<void> {
     let conflict = false;
     await act(`rebase:${pr.head}`, { pr: pr.number }, () => onBranch(pr.head, async () => {
+      const stale = (await git.log(`main..${pr.head}`)).filter(carriesDropped);
       try {
+        // Newest first, so the shas still to be dropped stay valid.
+        for (const commit of stale.reverse()) await git.dropCommit(pr.head, commit.sha);
         await git.rebaseOnto(pr.head, "main");
       } catch (error) {
         conflict = true;
@@ -156,9 +173,14 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     })).catch((error) => {
       if (!conflict) throw error;
     });
-    if (!conflict) return;
-    closed.add(pr.number);
-    await closeAndCancel(pr, "it no longer rebases onto main");
+    if (conflict) await closeCanonical(pr, "it no longer rebases onto main");
+  }
+
+  /** In stack order, so a PR closed on the way is dropped from the ones above it. */
+  async function restack(prs: PrInfo[]): Promise<void> {
+    for (const pr of prs) {
+      if (!closed.has(pr.number)) await guard(`restack #${pr.number}`, () => restackOne(pr));
+    }
   }
 
   /** False when the agent produced nothing to commit; git push errors are thrown. */
@@ -189,7 +211,7 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     });
   }
 
-  async function canonicalPr(pr: PrInfo, others: PrInfo[], oldest: boolean, closed: Set<number>): Promise<void> {
+  async function canonicalPr(pr: PrInfo, others: PrInfo[], oldest: boolean): Promise<void> {
     const { snapshot, head } = await snapshotOf(pr);
     const seed = /Backlog: (\S+)/.exec(pr.body)?.[1] ?? String(pr.number);
     const next = planReview(seed, logins, snapshot, deps.now());
@@ -206,25 +228,33 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     if (next && next.kind !== "merge") return review(pr, seed, next);
     if (!oldest) return;
 
+    // A conflict closes this PR, and then the ones stacked on it have to lose its commit.
+    const restackThis = async () => {
+      await restackOne(pr);
+      if (closed.has(pr.number)) await restack(others);
+    };
+
     if (next) {
-      // Merging a PR still based on another branch would merge it into that branch.
-      if (pr.base !== "main") return restack(pr, closed);
+      // Merging now would land in another branch, or bring a closed PR's change into main.
+      if (pr.base !== "main" || snapshot.commits.some(carriesDropped)) return restackThis();
       try {
         await act("merge", { pr: pr.number }, () => merger.github.merge(pr.number));
       } catch (error) {
         if (!unmergeable(error)) throw error;
-        return restack(pr, closed);
+        return restackThis();
       }
       await refreshMain();
-      for (const other of others) await guard(`restack #${other.number}`, () => restack(other, closed));
-      return;
+      return restack(others);
     }
 
     const approvedByAll = logins.every((login) => snapshot.reviews.some((r) => r.login === login && r.state === "APPROVED"));
     const failed = approvedByAll && head ? await github.failedChecks(head) : [];
     if (!failed.length) return;
     const attempts = fixups + snapshot.comments.filter((c) => c.body === FAILED_FIX_COMMENT).length;
-    if (attempts >= LIMITS.fixupAttempts) return closeAndCancel(pr, "its required checks kept failing");
+    if (attempts >= LIMITS.fixupAttempts) {
+      await closeCanonical(pr, "its required checks kept failing");
+      return restack(others);
+    }
     if (dryRun || (await fixup(pr, `The required CI checks failed:\n${failed.join("\n")}`))) {
       return act("fixup", { pr: pr.number }, async () => {});
     }
@@ -377,10 +407,13 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     (await github.listPrs({ state: "open", labels: [LABELS.bot, ...labels] })).sort(byNumber);
 
   const canonical = await openPrs(LABELS.canonical);
-  const closed = new Set<number>();
+  for (const pr of await github.listPrs({ state: "closed", labels: [LABELS.bot, LABELS.canonical] })) {
+    const ticket = parsePrRefs(pr.body).ticket;
+    if (!pr.merged && ticket) dropped.add(ticket);
+  }
   for (const [index, pr] of canonical.entries()) {
     if (closed.has(pr.number)) continue;
-    await guard(`canonical #${pr.number}`, () => canonicalPr(pr, canonical.slice(index + 1), index === 0, closed));
+    await guard(`canonical #${pr.number}`, () => canonicalPr(pr, canonical.slice(index + 1), index === 0));
   }
 
   const waiting = new Set((await openPrs()).map(envOf));

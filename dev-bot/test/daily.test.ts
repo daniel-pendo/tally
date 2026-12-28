@@ -119,7 +119,7 @@ function fakeDeps(o: FakeOptions): DailyDeps {
       commitAll: unused,
       commitPaths: async (_message, paths) => { calls.push(`branch:commit:${paths.join(",")}`); },
       push: async (branch) => { calls.push(`branch:push:${branch}`); },
-      rebaseOnto: unused, mergeFast: unused, diffNameOnly: unused, show: unused,
+      rebaseOnto: unused, dropCommit: unused, log: unused, mergeFast: unused, diffNameOnly: unused, show: unused,
       revParse: async (ref) => {
         if ((o.remoteBranches ?? []).some((b) => ref === `refs/remotes/origin/${b}`)) return "abc";
         throw new Error("unknown ref");

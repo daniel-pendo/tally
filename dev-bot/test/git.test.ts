@@ -133,3 +133,22 @@ test("fetch then mergeFast brings main up to what was merged on the remote", asy
   await git.mergeFast("origin/main");
   assert.equal(run(root, ["log", "-1", "--format=%s"]).trim(), "merged");
 });
+
+test("log and dropCommit remove a lower PR's commit from a stacked branch, or abort on conflict", async () => {
+  const { root, git } = repo();
+  await git.checkoutNewBranch("b1", "main");
+  await git.commitAll("one\n\nTicket: TAL-1");
+  await git.checkoutNewBranch("b2", "b1");
+  writeFileSync(join(root, "b.txt"), "2\n");
+  await git.commitAll("two\n\nTicket: TAL-2");
+  const commits = await git.log("main..b2");
+  assert.deepEqual(commits.map((c) => c.message.trim()), ["one\n\nTicket: TAL-1", "two\n\nTicket: TAL-2"]);
+  await git.dropCommit("b2", commits[0]!.sha);
+  assert.equal(run(root, ["ls-tree", "--name-only", "b2"]), "b.txt\n");
+
+  await git.checkoutNewBranch("b3", "b1");
+  writeFileSync(join(root, "a.txt"), "3\n");
+  await git.commitAll("three");
+  await assert.rejects(git.dropCommit("b3", commits[0]!.sha), /git rebase failed/);
+  assert.equal(run(root, ["status", "--porcelain"]), "");
+});

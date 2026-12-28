@@ -46,6 +46,8 @@ function world() {
     writes: [] as string[],
     ticketComments: [] as string[],
     agentCalls: [] as AgentOptions[],
+    /** What `git log main..<branch>` returns. */
+    history: {} as Record<string, Array<{ sha: string; message: string }>>,
     branches: {} as Record<string, { commits: Commit[]; snapshot?: FileMap }>,
     branch: "main",
     dirty: [] as string[],
@@ -190,6 +192,11 @@ function fakeDeps(w: World): TickDeps {
         w.write(`rebase:${branch}:${onto}`);
         if (w.conflicts.includes(branch)) throw new Error("git rebase failed: conflict");
       },
+      dropCommit: async (branch, sha) => {
+        w.write(`drop:${branch}:${sha}`);
+        w.history[branch] = w.history[branch]!.filter((c) => c.sha !== sha);
+      },
+      log: async (range) => w.history[range.replace("main..", "")] ?? [],
       diffNameOnly: unused, show: unused, revParse: unused,
     },
     agent: async (opts) => {
@@ -429,6 +436,57 @@ test("a rebase conflict closes the PR and cancels its ticket", async () => {
   assert.deepEqual((await tick(w)).actions, ["merge", "close", "ticket-canceled"]);
   assert.equal(second.state, "closed");
   assert.equal(w.branch, "main");
+});
+
+const commitFor = (sha: string, ticket: string) => ({ sha, message: `fix: ${sha}\n\nBacklog: ${PLAIN_ID}\nTicket: ${ticket}` });
+
+/** PR1 about to be closed after two failed fixups, PR2 and PR3 stacked on it. */
+function failedStack() {
+  const w = world();
+  w.ticket("TAL-1");
+  w.ticket("TAL-2");
+  w.ticket("TAL-3");
+  const fixed = { sha: "fixup000", message: CANONICAL_FIXUP_MESSAGE, date: new Date(START) };
+  const first = w.canonical({ reviews: approved(), commits: [fixed, fixed] });
+  const second = w.canonical({ ticket: "TAL-2", base: first.head, createdAt: FUTURE });
+  const third = w.canonical({ ticket: "TAL-3", base: second.head, createdAt: FUTURE });
+  w.history[second.head] = [commitFor("one", "TAL-1"), commitFor("two", "TAL-2")];
+  w.history[third.head] = [commitFor("one", "TAL-1"), commitFor("two", "TAL-2"), commitFor("three", "TAL-3")];
+  w.failing = ["app: failure"];
+  return { w, first, second, third };
+}
+
+test("closing a canonical PR restacks its descendants without its commits", async () => {
+  const { w, second, third } = failedStack();
+  const report = await tick(w);
+  assert.deepEqual(report.actions, ["close", "ticket-canceled", `rebase:${second.head}`, `rebase:${third.head}`]);
+  const git = w.writes.filter((c) => /^(drop|rebase|push):/.test(c));
+  assert.deepEqual(git.slice(0, 3), [`drop:${second.head}:one`, `rebase:${second.head}:main`, `push:${second.head}:force`]);
+  assert.deepEqual(git.slice(3), [`drop:${third.head}:one`, `rebase:${third.head}:main`, `push:${third.head}:force`]);
+  assert.equal(second.base, "main");
+  assert.equal(third.base, "main");
+});
+
+test("a descendant that conflicts is closed, and dropped from the ones above it", async () => {
+  const { w, second, third } = failedStack();
+  w.conflicts = [second.head];
+  const report = await tick(w);
+  assert.deepEqual(report.actions, ["close", "ticket-canceled", "close", "ticket-canceled", `rebase:${third.head}`]);
+  assert.equal(second.state, "closed");
+  assert.equal(w.tickets.find((t) => t.identifier === "TAL-2")!.state, "Canceled");
+  assert.deepEqual(w.writes.filter((c) => c.startsWith(`drop:${third.head}`)), [`drop:${third.head}:two`, `drop:${third.head}:one`]);
+  assert.equal(third.state, "open");
+});
+
+test("a PR still carrying an earlier closed PR's commit is restacked, not merged", async () => {
+  const w = world();
+  w.canonical({ state: "closed", ticket: "TAL-1" });
+  const pr = w.canonical({ ticket: "TAL-2", reviews: approved(), commits: [
+    { ...commitFor("one", "TAL-1"), date: new Date(START - DAY) }, { ...commitFor("two", "TAL-2"), date: new Date(START - DAY) },
+  ] });
+  w.history[pr.head] = pr.commits;
+  assert.deepEqual((await tick(w)).actions, [`rebase:${pr.head}`]);
+  assert.ok(w.writes.includes(`drop:${pr.head}:one`));
 });
 
 test("dryRun plans actions and performs no writes", async () => {
