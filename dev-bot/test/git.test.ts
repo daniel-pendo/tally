@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeGit } from "../lib/git.ts";
@@ -90,4 +90,32 @@ test("a failed push never echoes the push URL or its token", async () => {
       return true;
     });
   }
+});
+
+test("changedFiles, restore, commitPaths and discard keep other dirty paths out of a commit", async () => {
+  const { root, git } = repo();
+  await git.commitAll("base");
+  writeFileSync(join(root, "a.txt"), "changed\n");
+  writeFileSync(join(root, "keep.txt"), "k\n");
+  writeFileSync(join(root, "junk é.txt"), "j\n");
+  assert.deepEqual((await git.changedFiles()).sort(), ["a.txt", "junk é.txt", "keep.txt"]);
+  run(root, ["add", "-A"]); // something staged behind the bot's back
+  await git.restore(["a.txt", "junk é.txt"]);
+  assert.deepEqual(await git.changedFiles(), ["keep.txt"]);
+  assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "1\n");
+
+  writeFileSync(join(root, "other.txt"), "o\n");
+  run(root, ["add", "other.txt"]);
+  await git.commitPaths("only keep", ["keep.txt"]);
+  assert.equal(run(root, ["show", "--name-only", "--format=", "HEAD"]).trim(), "keep.txt");
+
+  writeFileSync(join(root, "a.txt"), "changed\n");
+  await git.discard();
+  assert.deepEqual(await git.changedFiles(), []);
+});
+
+test("commits run no repository hooks", async () => {
+  const { root, git } = repo();
+  writeFileSync(join(root, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await git.commitAll("one");
 });

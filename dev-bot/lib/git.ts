@@ -5,6 +5,13 @@ export interface Git {
   checkout(ref: string): Promise<void>;
   checkoutNewBranch(name: string, from: string): Promise<void>;
   commitAll(message: string): Promise<void>;
+  /** Commits exactly these paths, whatever else is dirty or staged. */
+  commitPaths(message: string, paths: string[]): Promise<void>;
+  /** Tracked and untracked paths that differ from HEAD; ignored files are not listed. */
+  changedFiles(): Promise<string[]>;
+  restore(paths: string[]): Promise<void>;
+  /** Throws away every uncommitted change, leaving ignored files. */
+  discard(): Promise<void>;
   push(branch: string, opts?: { force?: boolean }): Promise<void>;
   rebaseOnto(branch: string, onto: string): Promise<void>;
   mergeFast(branch: string): Promise<void>;
@@ -14,7 +21,9 @@ export interface Git {
 }
 
 export function makeGit(root: string, identity: GitIdentity, pushUrl: string): Git {
-  const config = ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`, "-c", "commit.gpgsign=false"];
+  const config = ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`, "-c", "commit.gpgsign=false",
+    // Agent-written code runs in this checkout, so a hook it plants must not run with our tokens.
+    "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
   // The push URL carries a token, and git may repeat it back in stderr.
   const scrub = (text: string) => text.replaceAll(pushUrl, "<push-url>").replace(/\/\/[^/\s'"]*@/g, "//***@");
 
@@ -28,7 +37,33 @@ export function makeGit(root: string, identity: GitIdentity, pushUrl: string): G
     });
   }
 
+  // Paths come from the agent, so they are never read as globs.
+  const literal = (command: string, paths: string[]) => git("--literal-pathspecs", ...command.split(" "), "--", ...paths);
+
+  async function changedFiles(): Promise<string[]> {
+    const out = await git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames");
+    return out.split("\0").filter(Boolean).map((entry) => entry.slice(3));
+  }
+
   return {
+    changedFiles,
+    async commitPaths(message, paths) {
+      await git("reset", "-q");
+      await literal("add -A", paths);
+      await git("commit", "-m", message);
+    },
+    async restore(paths) {
+      // An empty pathspec would mean "everything".
+      if (!paths.length) return;
+      await literal("reset -q", paths);
+      await literal("clean -fdq", paths);
+      const tracked = (await changedFiles()).filter((path) => paths.includes(path));
+      if (tracked.length) await literal("checkout -q", tracked);
+    },
+    async discard() {
+      await git("reset", "-q", "--hard", "HEAD");
+      await git("clean", "-fdq");
+    },
     async checkout(ref) {
       await git("checkout", ref);
     },
