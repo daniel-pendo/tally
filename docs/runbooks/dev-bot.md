@@ -103,8 +103,9 @@ gh workflow disable dev-bot-daily.yml
 
 ## 4. Linear cap check
 
-The free plan holds 250 live issues. The bot archives Done issues after 7 days, and counts archived
-tickets to find its place in the backlog. Confirm both assumptions on a test issue **without** the
+The free plan holds 250 live issues. The bot archives Done **and Canceled** issues after 7 days
+(every issue in the team, not only its own), and counts archived tickets to find its place in the
+backlog. Confirm both assumptions on a test issue **without** the
 `dev-bot` label:
 
 1. **Archived issues must not count.** Create it, note the workspace's issue count on the billing
@@ -169,9 +170,13 @@ The first canonical PRs appear after the next daily run (13:37 UTC).
 | Symptom | Cause and fix |
 |---|---|
 | An env gets no sync PR | Look for `sync-blocked` in the tick run's log; nothing else reports it. It names the Novus PR waiting for its port-back. |
-| `sync-blocked`, and `port-back/<n>` is open | Merge it, or close it to drop the Novus change. |
-| `sync-blocked`, and there is no `port-back/<n>` | The *Port Back* run failed. If it was not a conflict, re-run it. On a conflict, port the change to `app/` by hand on a branch named `port-back/<n>`, run `node scripts/materialize.mjs`, and open a PR labelled `dev-bot` and `port-back`. |
+| `sync-blocked`, and `port-back/<n>` is open | Merge it, or close it to drop the Novus change. A `port-back-blocked` line in the same log says why the tick could not merge it, such as a conflict with `main`. |
+| `sync-blocked`, and there is no `port-back/<n>` | The *Port Back* run failed. If it was not a conflict, re-run it. On a conflict, port the change to `app/` by hand on a branch named `port-back/<n>`, run `node scripts/materialize.mjs`, and open a PR labelled `dev-bot` and `port-back`. A PR without the `port-back` label, or from a fork, does not release the env. |
 | A run fails with `working tree is not clean` | Something changed a tracked file before the bot started. Run `git status` in that checkout. |
+
+**What the agent cannot change:** `bot/selftest.ts`, `package.json` and lock files, `tsconfig*.json`,
+`*.config.*` scripts, `app/index.html`, `app/.npmrc` and `app/vercel.json`. It also cannot delete a test
+file. A backlog issue that needs one of these fails and its ticket is Canceled: make that change by hand.
 
 **Accepted risk:** the checks run model-written code with no tokens in its environment, but as the
 same OS user as the bot, so it could read the parent's `/proc/<pid>/environ`.

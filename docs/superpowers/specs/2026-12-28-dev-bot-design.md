@@ -64,7 +64,7 @@ scripted PR streams.
   `BOT_AUTHOR_TOKEN`, `BOT_REVIEWER_A_TOKEN`, `BOT_REVIEWER_B_TOKEN` (optional),
   `LINEAR_API_KEY`, `FIREWORKS_API_KEY`. Logins and commit identity are config constants.
 - Linear free plan holds 250 live issues: the backlog is a repo file, the ticket is created
-  when the issue is picked and archived when Done.
+  when the issue is picked and archived 7 days after it is Done or Canceled.
 - App checks: `cd app && npm test && npm run build` (lint is not gated — `app/` has
   pre-existing react-hooks lint errors on main). Scripts: `node --test
   scripts/*.test.mjs`. Bot: `cd bot && npm run typecheck && npm run selftest`.
@@ -89,7 +89,7 @@ dev-bot/
   backlog/issues.json   ~1000 issues — the source of truth for what gets built
   backlog/generate.ts   one-shot Fireworks generator → issues.json (run once, committed)
   lib/fireworks.ts      chat-completions client (plain fetch, no SDK)
-  lib/agent.ts          the edit loop (read / write / delete / check / done)
+  lib/agent.ts          the edit loop (read / edit / write / delete / check / done)
   lib/linear.ts         ticket adapter (GraphQL: create, state, comment, archive, count)
   lib/github.ts         REST helpers (PRs, reviews, comments, labels, checks, merges)
   lib/git.ts            branch / commit / push / rebase via the git CLI
@@ -134,8 +134,8 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 5. Start of run: reconcile orphans — any Linear issue labelled `dev-bot` still In Progress
    with no linked PR and older than 2 hours is Canceled (the crash consumed that backlog
    issue; the cursor moves past it).
-6. Start of run: retention — archive any issue in the team that is Done and completed more
-   than `DONE_RETENTION_DAYS` (7) ago, keeping the workspace to roughly the last week of
+6. Start of run: retention — archive any issue in the team that was completed (Done) or
+   canceled (Canceled) more than `DONE_RETENTION_DAYS` (7) days ago, keeping the workspace to roughly the last week of
    activity and well under the free plan's 250 live issues.
 
 ### Agent loop (`lib/agent.ts`)
@@ -144,12 +144,24 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
   `CLAUDE.md`, constraints, the protocol), the issue text, and the results of the previous
   turn's op.
 - The model replies with one JSON object:
-  `{"op":"list"}` · `{"op":"read","path"}` · `{"op":"write","path","content"}` ·
+  `{"op":"list"}` · `{"op":"read","path","offset"?,"limit"?}` ·
+  `{"op":"edit","path","old","new"}` · `{"op":"write","path","content"}` ·
   `{"op":"delete","path"}` · `{"op":"check"}` · `{"op":"done","summary"}`.
-- Writes are confined to `app/`, `bot/` and `docs/ui-map.md`; `app/package.json`,
-  `app/package-lock.json`, `bot/package.json`, `bot/package-lock.json`, anything under
-  `apps/`, `.github/` or other `docs/` paths are rejected with an error result the model
-  sees. The system prompt carries the `CLAUDE.md` rule that any `app/src` change must be
+- `read` returns at most 40,000 characters from `offset`, after a
+  `[chars <start>-<end> of <total>]` header, so the model can page through big files.
+- `edit` replaces `old`, which must occur exactly once in an existing file. `write` creates
+  or replaces a whole file, and is rejected for an existing file over 40,000 characters: a
+  reply (8,192 tokens) cannot hold one, and `bot/actions.ts` and `docs/ui-map.md` are both
+  bigger.
+- Writes and edits are confined to `app/`, `bot/` and `docs/ui-map.md`; a rejected op comes
+  back as an error result the model sees. Rejected inside those folders:
+  - `app/index.html`, and both `package.json` and `package-lock.json` pairs;
+  - what judges the agent's own change: `bot/selftest.ts`, `*.config.*` scripts,
+    `tsconfig*.json`, `app/.npmrc`, `app/vercel.json`;
+  - deleting a `*.test.ts` or `*.test.tsx` file. Editing and adding app tests is allowed.
+- Coverage gate: for a feature issue, `done` is rejected until the run has written or edited
+  at least one file under `bot/` and `docs/ui-map.md`.
+- The system prompt carries the `CLAUDE.md` rule that any `app/src` change must be
   checked against the bot, and feature issues must add bot coverage.
 - `check` runs the whole CI suite — app (`npm test`, `npm run build`),
   scripts (`node --test scripts/*.test.mjs`), bot (`npm run typecheck`, `npm run selftest`)
@@ -182,9 +194,20 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 - If a required check fails on the oldest canonical PR (despite the agent's local checks
   passing), the tick runs the same bounded agent fixup seeded with the check output; after
   2 failed attempts the PR is closed and its ticket Canceled, unblocking the stack.
-- After a canonical merge: rebase the remaining stacked branches onto `main`, force-push as
-  dev-a, retarget their PR bases to `main`. A rebase conflict closes that PR and cancels
-  its ticket.
+- A required check counts as failed on every completed conclusion other than `success`
+  (cancelled, skipped, startup failure and so on); a queued or running one does not.
+- After a canonical merge: rebase the remaining stacked branches onto `main`, retarget their
+  PR bases to `main`, then force-push as dev-a, so that the push runs CI on the new base. A
+  rebase conflict closes that PR, cancels its ticket and restacks its descendants.
+- GitHub runs no checks on a PR that conflicts with its base, so each tick reads every open
+  PR's `mergeable` (single-PR endpoint only; `null` means not computed yet, and is ignored).
+  When it is `false`:
+
+  | PR | Action |
+  |---|---|
+  | canonical | restack it onto `main`, as above |
+  | env sync | close it; the next tick opens a fresh one |
+  | port-back | log `port-back-blocked` and skip it, also when the merge call fails; its env stays held until a person resolves it |
 - Merge method: merge commit; branch deleted after merge.
 
 ### Replication (`lib/replicate.ts` + `tick.ts`)
@@ -231,6 +254,9 @@ An env PR is a **sync**: it always generates `apps/<env>/` from the current `mai
   `apps/<env>/` and regenerated `apps/all/` (other env folders stay untouched — the normal
   sync PRs pick the change up). Open a `port-back/<pr>` PR as dev-a, labels `dev-bot` +
   `port-back`. The tick approves it (no comments) and merges on green.
+- Until a Novus PR's port-back is merged or closed, the tick holds that env's syncs. Only a
+  `port-back/<pr>` PR with the `port-back` label and a head branch in this repo counts:
+  anyone can open a PR with that branch name from a fork.
 
 ### CI (`ci.yml`)
 
@@ -283,8 +309,8 @@ An env PR is a **sync**: it always generates `apps/<env>/` from the current `mai
   in the same AI pass, so the bot drives the new UI on the next hourly run (no separate
   daily bot-sync job, no drift window). Existing flows stay protected by
   `bot/selftest.ts`; a bot action that fails at runtime shows up in the next usage-bot run.
-- Linear retention is a daily step (not a separate monthly cron): Done issues older than 7
-  days are archived, so the team always shows the last week of activity and stays far
+- Linear retention is a daily step (not a separate monthly cron): Done and Canceled issues
+  older than 7 days are archived, so the team always shows the last week of activity and stays far
   under 250 live issues.
 - Port-back skips `index.html` and non-`app/` paths, and commits `app/` + the source env
   folder + `apps/all/`.

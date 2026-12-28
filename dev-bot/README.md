@@ -17,7 +17,7 @@ Setup and operations: [`docs/runbooks/dev-bot.md`](../docs/runbooks/dev-bot.md).
 | `backlog/issues.json` | What gets built, in order |
 | `backlog/generate.ts` | Regenerates that file. Workflow *Dev Bot Backlog*. |
 | `backlog/schema.ts` | Issue validation and picking |
-| `lib/agent.ts` | The model's edit loop (list, read, write, delete, check, done) and its write rules |
+| `lib/agent.ts` | The model's edit loop (list, read, edit, write, delete, check, done) and its write rules |
 | `lib/fireworks.ts` | Chat-completions client |
 | `lib/linear.ts` | Ticket adapter |
 | `lib/github.ts` | PRs, reviews, checks, merges |
@@ -66,4 +66,4 @@ canonical fixup to replay, the PR is one commit and gets no request-changes step
 | In Review | daily | its canonical PR is open |
 | Done | tick | that PR is merged and every env folder on `main` matches `app/` |
 | Canceled | daily or tick | the agent failed, the run died before the PR, or the PR was closed (red checks, rebase conflict) |
-| archived | daily | Done for more than 7 days |
+| archived | daily | Done or Canceled for more than 7 days |
