@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { childEnv, makeChat, makeRun, requireEnv } from "./daily.ts";
 import {
-  AUTHOR_EMAIL, AUTHOR_NAME, DELAYS, LABELS, LIMITS, REPO, REVIEWER_LOGINS,
+  AUTHOR_EMAIL, AUTHOR_NAME, DELAYS, LABELS, LIMITS, PORTBACK_SINCE, REPO, REVIEWER_LOGINS,
 } from "./config.ts";
 import { isAllowedWrite, runAgent, type AgentOptions, type AgentResult } from "./lib/agent.ts";
 import { APPROVE_POOL, COMMENT_POOL, pick, REQUEST_CHANGES_POOL } from "./lib/comments.ts";
@@ -38,6 +38,8 @@ export interface TickDeps {
   materialize: (env: string, opts?: { reverseFixupSha?: string }) => Promise<FileMap | null>;
   readFolder: (env: string) => Promise<FileMap>;
   root: string; now: () => Date; envs: string[];
+  /** ISO timestamp; merged Novus PRs older than this need no port-back PR. */
+  portbackSince?: string;
   log: (event: string, fields: Record<string, unknown>) => void;
 }
 export interface TickReport { actions: string[]; errors: string[]; }
@@ -74,6 +76,9 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
   const [merger] = deps.reviewers as [Reviewer, ...Reviewer[]];
   const logins = deps.reviewers.map((reviewer) => reviewer.login);
   const report: TickReport = { actions: [], errors: [] };
+  const since = deps.portbackSince ? Date.parse(deps.portbackSince) : 0;
+  // A typo would otherwise ignore every Novus PR, and syncs would undo their changes.
+  if (Number.isNaN(since)) throw new Error(`DEV_BOT_PORTBACK_SINCE is not a timestamp: ${deps.portbackSince}`);
   // Canonical PRs closed during this tick, and the tickets of all that never merged.
   const closed = new Set<number>();
   const dropped = new Set<string>();
@@ -274,7 +279,8 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
     // The paths port-back carries over; a PR touching only others never gets a port-back PR.
     const portable = new RegExp(`^apps/${env}/(src|api|public)/`);
     const waiting = finished.filter((pr) => pr.merged && pr.base === "main" && pr.head.startsWith("novus/")
-      && !pr.head.startsWith("novus/install-") && !ported.has(`port-back/${pr.number}`));
+      && !pr.head.startsWith("novus/install-") && !ported.has(`port-back/${pr.number}`)
+      && (pr.mergedAt ?? pr.createdAt).getTime() >= since);
     for (const pr of waiting) {
       if ((await github.files(pr.number)).some((file) => portable.test(file.path))) return pr.number;
     }
@@ -504,6 +510,7 @@ async function main(): Promise<void> {
     root,
     now: () => new Date(),
     envs: Object.keys(envs),
+    portbackSince: PORTBACK_SINCE,
     // stderr, so that stdout holds only the report.
     log: (event, fields) => console.error(JSON.stringify({ event, ...fields })),
   }, { dryRun });

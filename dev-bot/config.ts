@@ -27,3 +27,6 @@ export const DELAYS = {
   replication: [15, 60], merge: [0, 15],
 } as const satisfies Record<string, [number, number]>;
 export const DONE_RETENTION_DAYS = 7;
+// ISO timestamp of go-live. Novus PRs merged before it were ported to app/ by hand and have no
+// port-back PR; empty means every merged Novus PR is checked.
+export const PORTBACK_SINCE = env("DEV_BOT_PORTBACK_SINCE", "");

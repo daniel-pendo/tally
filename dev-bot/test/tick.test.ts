@@ -551,6 +551,14 @@ test("a Novus PR with nothing to port does not block the sync", async () => {
   }
 });
 
+test("only Novus PRs merged since PORTBACK_SINCE need a port-back", async () => {
+  // The fixture's Novus PR merged a day before START.
+  const run = (portbackSince: string) => runTick({ ...fakeDeps(novusDrift()), portbackSince }, { dryRun: false });
+  assert.deepEqual((await run(new Date(START).toISOString())).actions, ["sync:dev"]);
+  assert.deepEqual((await run(new Date(START - 2 * DAY).toISOString())).actions, []);
+  await assert.rejects(run("yesterday"), /not a timestamp/);
+});
+
 test("drift without a canonical change also waits out the replication delay", async () => {
   const w = world();
   w.addPr({ labels: ["dev-bot", "port-back"], state: "closed", merged: true, mergedAt: new Date(START - 60_000) });
