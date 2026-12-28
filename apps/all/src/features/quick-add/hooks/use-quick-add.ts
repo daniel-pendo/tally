@@ -19,6 +19,8 @@ export interface UseQuickAddReturn {
   isSaving: boolean;
   canSave: boolean;
   save: () => Promise<void>;
+  /** Clears the draft (input and category override). */
+  reset: () => void;
 }
 
 export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddReturn {
@@ -29,22 +31,30 @@ export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddRetu
   const [overrideCategory, setOverrideCategory] = useState<Category | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Lazy-load history on first open; reset the input each time it opens.
+  // Lazy-load history on first open. The draft is cleared on close (reset)
+  // and after a save, so every open starts empty.
   useEffect(() => {
-    if (!open) return;
-    setInput("");
-    setOverrideCategory(null);
-    if (hasLoaded) return;
+    if (!open || hasLoaded) return;
+    let active = true;
     (async () => {
       const [txs, cats] = await Promise.all([
         getTransactionsByWorkspaceId(workspaceId),
         getCategoriesByWorkspaceId(workspaceId),
       ]);
+      if (!active) return;
       setTransactions(txs);
       setCategories(cats);
       setHasLoaded(true);
     })();
+    return () => {
+      active = false;
+    };
   }, [open, hasLoaded, workspaceId]);
+
+  const reset = useCallback(() => {
+    setInput("");
+    setOverrideCategory(null);
+  }, []);
 
   const parsed = useMemo(
     () => parseQuickAdd(input, { categories, transactions }),
@@ -114,5 +124,6 @@ export function useQuickAdd(workspaceId: string, open: boolean): UseQuickAddRetu
     isSaving,
     canSave,
     save,
+    reset,
   };
 }

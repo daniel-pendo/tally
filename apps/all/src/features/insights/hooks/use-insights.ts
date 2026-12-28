@@ -33,8 +33,7 @@ export function useInsights(workspaceId: string): Insights {
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
+  const fetchInsights = useCallback(async () => {
     try {
       const [txs, cats, buds] = await Promise.all([
         getTransactionsByWorkspaceId(workspaceId),
@@ -49,9 +48,14 @@ export function useInsights(workspaceId: string): Insights {
     }
   }, [workspaceId]);
 
+  const load = useCallback(async () => {
+    setIsLoading(true);
+    await fetchInsights();
+  }, [fetchInsights]);
+
   useEffect(() => {
-    load();
-  }, [load]);
+    void fetchInsights();
+  }, [fetchInsights]);
 
   useDataChanged(load);
 

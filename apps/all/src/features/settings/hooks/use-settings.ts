@@ -6,8 +6,7 @@ export function useCategories(workspaceId: string) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const reload = useCallback(async () => {
-    setIsLoading(true);
+  const fetchCategories = useCallback(async () => {
     try {
       const cats = await getCategoriesByWorkspaceId(workspaceId);
       setCategories(cats);
@@ -16,9 +15,14 @@ export function useCategories(workspaceId: string) {
     }
   }, [workspaceId]);
 
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    await fetchCategories();
+  }, [fetchCategories]);
+
   useEffect(() => {
-    reload();
-  }, [reload]);
+    void fetchCategories();
+  }, [fetchCategories]);
 
   return { categories, isLoading, reload };
 }

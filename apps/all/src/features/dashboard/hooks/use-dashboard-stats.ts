@@ -37,8 +37,7 @@ export function useDashboardStats(workspaceId: string): DashboardStats {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
+  const fetchStats = useCallback(async () => {
     try {
       const [txs, cats] = await Promise.all([
         getTransactionsByWorkspaceId(workspaceId),
@@ -51,9 +50,14 @@ export function useDashboardStats(workspaceId: string): DashboardStats {
     }
   }, [workspaceId]);
 
+  const load = useCallback(async () => {
+    setIsLoading(true);
+    await fetchStats();
+  }, [fetchStats]);
+
   useEffect(() => {
-    load();
-  }, [load]);
+    void fetchStats();
+  }, [fetchStats]);
 
   useDataChanged(load);
 

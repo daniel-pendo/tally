@@ -3,9 +3,6 @@
 **TL;DR:** set five secrets, protect `main`, check the model ids, generate the backlog, set
 `DEV_BOT_PORTBACK_SINCE`, then let the crons run. Run every `gh` command as the repo owner.
 
-**Lint is deliberately not a gate**, in CI or in the agent's check: `app/` has pre-existing
-lint errors (`react-hooks` and `react-refresh` rules). Run `cd app && npm run lint` by hand if you want it.
-
 **Before merging the dev-bot to `main`:** set the secrets (section 1) and the go-live variable:
 
 ```bash

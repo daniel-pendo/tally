@@ -65,8 +65,7 @@ scripted PR streams.
   `LINEAR_API_KEY`, `FIREWORKS_API_KEY`. Logins and commit identity are config constants.
 - Linear free plan holds 250 live issues: the backlog is a repo file, the ticket is created
   when the issue is picked and archived 7 days after it is Done or Canceled.
-- App checks: `cd app && npm test && npm run build` (lint is not gated — `app/` has
-  pre-existing react-hooks lint errors on main). Scripts: `node --test
+- App checks: `cd app && npm test && npm run build && npm run lint`. Scripts: `node --test
   scripts/*.test.mjs`. Bot: `cd bot && npm run typecheck && npm run selftest`.
 - `main` is branch-protected: 1 approving review + required CI checks, no direct pushes.
 
@@ -260,7 +259,7 @@ An env PR is a **sync**: it always generates `apps/<env>/` from the current `mai
 
 ### CI (`ci.yml`)
 
-- On `pull_request` and push to `main`: jobs `app` (npm ci, test, build), `scripts`
+- On `pull_request` and push to `main`: jobs `app` (npm ci, test, build, lint), `scripts`
   (node --test scripts/*.test.mjs), `bot` (npm ci, typecheck, selftest), `dev-bot`
   (npm ci, typecheck, test).
 - Branch protection via `gh api` (runbook): require 1 approving review and the four checks.
@@ -297,9 +296,8 @@ An env PR is a **sync**: it always generates `apps/<env>/` from the current `mai
 
 - Canonical PRs commit `app/` + regenerated `apps/all/` so the deployed app tracks `main`;
   env sync PRs commit only their own folder.
-- The agent's `check` runs the same commands CI requires (test, build); a required check
-  that still fails on the oldest canonical PR gets a bounded agent fixup. Lint is not a
-  gate (12 pre-existing react-hooks errors on main).
+- The agent's `check` runs the same commands CI requires (test, build, lint); a required
+  check that still fails on the oldest canonical PR gets a bounded agent fixup.
 - Replication is a sync from current `main` (never an old snapshot), so port-backs are
   never reverted; a closed env PR is simply retried.
 - Ticket Done is derived from the invariant "every env folder matches materialize(app) on

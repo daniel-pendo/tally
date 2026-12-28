@@ -33,6 +33,7 @@ export type AgentResult =
 export const CHECK_COMMANDS = [
   { cmd: "npm test", cwd: "app" },
   { cmd: "npm run build", cwd: "app" },
+  { cmd: "npm run lint", cwd: "app" },
   { cmd: "node --test scripts/*.test.mjs", cwd: "." },
   { cmd: "npm run typecheck", cwd: "bot" },
   { cmd: "npm run selftest", cwd: "bot" },
@@ -110,7 +111,7 @@ export function buildSystemPrompt(opts: AgentOptions): string {
     `read returns at most ${LIMITS.readChars} characters, starting at offset (default 0), after a header line "[chars <start>-<end> of <total>]" that is not part of the file. Page through a bigger file by raising offset.`,
     "edit replaces old with new. old must occur exactly once in the file, so include enough surrounding text to make it unique.",
     `write creates a file or replaces all of it. An existing file over ${LIMITS.readChars} characters can only be changed with edit. Prefer edit for any small change, since a reply is limited to about ${LIMITS.maxTokens} tokens.`,
-    "check runs the tests and build (no lint). done runs the same checks and is accepted only if they all pass.",
+    "check runs the tests, build and lint. done runs the same checks and is accepted only if they all pass.",
   ];
   if (opts.requireBotCoverage) {
     lines.push(`This change needs usage-bot coverage: done is rejected until you have written or edited at least one file under bot/ and ${UI_MAP}.`);
