@@ -92,3 +92,15 @@ test("checksGreen requires every REQUIRED_CHECKS name to have conclusion success
   assert.equal(await makeGithub("t", runs(["success", "success", "success", "skipped"])).checksGreen("sha"), false);
   assert.equal(await makeGithub("t", runs([])).checksGreen("sha"), false);
 });
+
+test("listPrs follows pages until a short one and filters labels on every page", async () => {
+  const item = (number: number, label = "dev-bot") => ({ ...rawPr, number, state: "closed", labels: [{ name: label }] });
+  const { calls, gh } = fake(({ url }) => ({
+    body: new URL(url).searchParams.get("page") === "1"
+      ? Array.from({ length: 100 }, (_, i) => item(i + 1, i === 0 ? "other" : "dev-bot"))
+      : [item(101), item(102, "other")],
+  }));
+  const prs = await gh.listPrs({ state: "closed", labels: ["dev-bot"] });
+  assert.deepEqual(calls.map((call) => new URL(call.url).searchParams.get("page")), ["1", "2"]);
+  assert.deepEqual(prs.map((pr) => pr.number), Array.from({ length: 100 }, (_, i) => i + 2));
+});

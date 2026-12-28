@@ -68,9 +68,15 @@ export function makeGithub(token: string, fetchImpl: typeof fetch = fetch): Gith
       const query = new URLSearchParams({ state, per_page: "100" });
       if (labels.length) query.set("labels", labels.join(","));
       if (base) query.set("base", base);
-      const prs = (await api<RawPr[]>("GET", `/pulls?${query}`)).map(toPr);
+      const all: RawPr[] = [];
+      for (let page = 1; ; page++) {
+        query.set("page", String(page));
+        const batch = await api<RawPr[]>("GET", `/pulls?${query}`);
+        all.push(...batch);
+        if (batch.length < 100) break;
+      }
       // The pulls endpoint ignores `labels`, so the filtering happens here.
-      return prs.filter((pr) => labels.every((label) => pr.labels.includes(label)));
+      return all.map(toPr).filter((pr) => labels.every((label) => pr.labels.includes(label)));
     },
 
     async getPr(n) {
