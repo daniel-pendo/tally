@@ -119,3 +119,17 @@ test("commits run no repository hooks", async () => {
   writeFileSync(join(root, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   await git.commitAll("one");
 });
+
+test("fetch then mergeFast brings main up to what was merged on the remote", async () => {
+  const remote = mkdtempSync(join(tmpdir(), "remote-"));
+  run(remote, ["init", "--bare", "-b", "main"]);
+  const { root, git } = repo(`file://${remote}`);
+  run(root, ["push", `file://${remote}`, "main"]);
+  const other = mkdtempSync(join(tmpdir(), "clone-"));
+  run(other, ["clone", `file://${remote}`, "."]);
+  run(other, ["-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "merged"]);
+  run(other, ["push", "origin", "main"]);
+  await git.fetch();
+  await git.mergeFast("origin/main");
+  assert.equal(run(root, ["log", "-1", "--format=%s"]).trim(), "merged");
+});

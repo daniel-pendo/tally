@@ -104,3 +104,14 @@ test("listPrs follows pages until a short one and filters labels on every page",
   assert.deepEqual(calls.map((call) => new URL(call.url).searchParams.get("page")), ["1", "2"]);
   assert.deepEqual(prs.map((pr) => pr.number), Array.from({ length: 100 }, (_, i) => i + 2));
 });
+
+test("failedChecks lists finished required failures, not pending or unrelated runs", async () => {
+  const runs = [
+    { name: "app", status: "completed", conclusion: "failure", output: { title: "2 tests failed", summary: null } },
+    { name: "bot", status: "in_progress", conclusion: null },
+    { name: "scripts", status: "completed", conclusion: "success" },
+    { name: "preview", status: "completed", conclusion: "failure" },
+  ];
+  const { gh } = fake(() => ({ body: { check_runs: runs } }));
+  assert.deepEqual(await gh.failedChecks("sha"), ["app: failure\n2 tests failed"]);
+});

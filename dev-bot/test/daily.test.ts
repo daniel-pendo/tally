@@ -107,8 +107,10 @@ function fakeDeps(o: FakeOptions): DailyDeps {
       updateBase: unused,
       ensureLabel: async (name) => { calls.push(`label:${name}`); },
       checksGreen: unused,
+      failedChecks: unused,
     },
     git: {
+      fetch: unused,
       checkout: async (ref) => { calls.push(`branch:checkout:${ref}`); },
       checkoutNewBranch: async (name, from) => { calls.push(`branch:new:${name}:${from}`); },
       changedFiles: async () => [...dirty],

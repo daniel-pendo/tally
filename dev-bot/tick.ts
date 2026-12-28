@@ -1,0 +1,448 @@
+// One pass of the choreography. Nothing is stored between ticks: what is left to do is
+// read from GitHub, Linear and main every time.
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { childEnv, makeChat, makeRun, requireEnv } from "./daily.ts";
+import {
+  AUTHOR_EMAIL, AUTHOR_NAME, DELAYS, LABELS, LIMITS, REPO, REVIEWER_LOGINS,
+} from "./config.ts";
+import { isAllowedWrite, runAgent, type AgentOptions, type AgentResult } from "./lib/agent.ts";
+import { APPROVE_POOL, COMMENT_POOL, pick, REQUEST_CHANGES_POOL } from "./lib/comments.ts";
+import type { Env } from "./lib/fireworks.ts";
+import { makeGit, type Git } from "./lib/git.ts";
+import { makeGithub, type GithubClient, type PrInfo } from "./lib/github.ts";
+import { makeLinear, type LinearClient, type LinearIssue } from "./lib/linear.ts";
+import { isSynced, materializeFolder, materializeReverted, readFolder, writeFolder, type FileMap } from "./lib/replicate.ts";
+import { delayMinutes, planReview, type PlannedAction, type PrSnapshot } from "./lib/schedule.ts";
+
+export const CANONICAL_FIXUP_MESSAGE = "fix: address review feedback";
+export const fixupMessage = (env: string): string => `fix(${env}): address review feedback`;
+// The record of a check fixup that left no commit, so those attempts are bounded too.
+const FAILED_FIX_COMMENT = "Automated fix attempt did not produce a change.";
+const ATTRIBUTION = "Co-Authored-By: Claude Code <noreply@anthropic.com>";
+const FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)";
+const COMMAND_TIMEOUT_MS = 5 * 60_000;
+const REASON_CHARS = 500;
+
+export interface Reviewer { login: string; github: GithubClient; }
+export interface TickDeps {
+  linear: LinearClient;
+  /** The author's client: branch pushes, PR create/update, comments, labels. */
+  github: GithubClient;
+  /** The first one also merges. */
+  reviewers: Reviewer[];
+  git: Git;
+  agent: (opts: AgentOptions) => Promise<AgentResult>;
+  /** apps/<env> generated from the checked-out app/; null when the fixup cannot be reverted. */
+  materialize: (env: string, opts?: { reverseFixupSha?: string }) => Promise<FileMap | null>;
+  readFolder: (env: string) => Promise<FileMap>;
+  root: string; now: () => Date; envs: string[];
+  log: (event: string, fields: Record<string, unknown>) => void;
+}
+export interface TickReport { actions: string[]; errors: string[]; }
+
+export function parsePrRefs(body: string): { canonical: number[]; fixup: string | null; ticket: string | null } {
+  const list = /Canonical: #(\d+(?:, #\d+)*)/.exec(body)?.[1];
+  const fixup = /Fixup: ([0-9a-f]{7,40}|none)/.exec(body)?.[1];
+  return {
+    canonical: list ? list.split(", #").map(Number) : [],
+    fixup: fixup && fixup !== "none" ? fixup : null,
+    ticket: /Refs (TAL-\d+)/.exec(body)?.[1] ?? null,
+  };
+}
+
+export function reviewersFor(env: Env): Array<{ login: string; token: string }> {
+  const list = [{ login: REVIEWER_LOGINS[0]!, token: env.BOT_REVIEWER_A_TOKEN?.trim() ?? "" }];
+  const second = env.BOT_REVIEWER_B_TOKEN?.trim();
+  if (second) list.push({ login: "review-b", token: second });
+  return list;
+}
+
+const subject = (message: string): string => message.split("\n")[0]!;
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, REASON_CHARS);
+const byNumber = (a: PrInfo, b: PrInfo) => a.number - b.number;
+const envOf = (pr: PrInfo): string | undefined => pr.labels.find((label) => label.startsWith("env:"))?.slice(4);
+const unmergeable = (error: unknown) => /not mergeable|merge conflict/i.test(message(error));
+const EVENTS = { comment: "COMMENT", "request-changes": "REQUEST_CHANGES", approve: "APPROVE" } as const;
+const POOLS = { comment: COMMENT_POOL, "request-changes": REQUEST_CHANGES_POOL, approve: APPROVE_POOL } as const;
+
+export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): Promise<TickReport> {
+  const { github, git, linear, log, root, envs } = deps;
+  const [merger] = deps.reviewers as [Reviewer, ...Reviewer[]];
+  const logins = deps.reviewers.map((reviewer) => reviewer.login);
+  const report: TickReport = { actions: [], errors: [] };
+
+  async function act(action: string, fields: Record<string, unknown>, write: () => Promise<unknown>): Promise<void> {
+    log("action", { action, dryRun, ...fields });
+    if (!dryRun) await write();
+    report.actions.push(action);
+  }
+
+  /** One failing PR or env must not stop the rest of the tick. */
+  async function guard(what: string, step: () => Promise<unknown>): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      report.errors.push(`${what}: ${message(error)}`);
+      log("error", { what, reason: message(error) });
+    }
+  }
+
+  // materialize and readFolder read the working tree, so it has to be the current main.
+  async function refreshMain(): Promise<void> {
+    if (dryRun) return;
+    await git.fetch();
+    await git.checkout("main");
+    await git.mergeFast("origin/main");
+  }
+
+  async function onBranch<T>(branch: string, work: () => Promise<T>): Promise<T> {
+    try {
+      await git.checkout(branch);
+      return await work();
+    } finally {
+      await git.discard();
+      await git.checkout("main");
+    }
+  }
+
+  async function snapshotOf(pr: PrInfo) {
+    const [reviews, comments, commits] = await Promise.all(
+      [github.reviews(pr.number), github.comments(pr.number), github.commits(pr.number)] as const,
+    );
+    const head = commits.at(-1)?.sha;
+    const snapshot: PrSnapshot = {
+      number: pr.number, createdAt: pr.createdAt, reviews, comments, commits,
+      checksGreen: head ? await github.checksGreen(head) : false, hasPendingFixup: false,
+    };
+    return { snapshot, head };
+  }
+
+  async function review(pr: PrInfo, seed: string, action: PlannedAction): Promise<void> {
+    const kind = action.kind as keyof typeof EVENTS;
+    const reviewer = deps.reviewers.find((r) => r.login === action.reviewer) ?? merger;
+    const body = pick(POOLS[kind], seed, `${kind}:${reviewer.login}`);
+    await act(kind, { pr: pr.number, reviewer: reviewer.login }, () => reviewer.github.postReview(pr.number, EVENTS[kind], body));
+  }
+
+  async function ticketFor(identifier: string | null): Promise<LinearIssue | undefined> {
+    if (!identifier) return undefined;
+    return (await linear.issues(false)).find((issue) => issue.identifier === identifier);
+  }
+
+  async function closeAndCancel(pr: PrInfo, reason: string): Promise<void> {
+    await act("close", { pr: pr.number, reason }, () => github.closePr(pr.number));
+    const ticket = await ticketFor(parsePrRefs(pr.body).ticket);
+    if (!ticket) return;
+    await act("ticket-canceled", { ticket: ticket.identifier }, async () => {
+      await linear.setState(ticket.id, "Canceled");
+      await linear.comment(ticket.id, `Canceled: PR #${pr.number} closed, ${reason}`);
+    });
+  }
+
+  /** Moves a canonical branch onto main; a conflict closes it, so the stack cannot wedge. */
+  async function restack(pr: PrInfo, closed: Set<number>): Promise<void> {
+    let conflict = false;
+    await act(`rebase:${pr.head}`, { pr: pr.number }, () => onBranch(pr.head, async () => {
+      try {
+        await git.rebaseOnto(pr.head, "main");
+      } catch (error) {
+        conflict = true;
+        throw error;
+      }
+      await git.push(pr.head, { force: true });
+      if (pr.base !== "main") await github.updateBase(pr.number, "main");
+    })).catch((error) => {
+      if (!conflict) throw error;
+    });
+    if (!conflict) return;
+    closed.add(pr.number);
+    await closeAndCancel(pr, "it no longer rebases onto main");
+  }
+
+  /** False when the agent produced nothing to commit; git push errors are thrown. */
+  async function fixup(pr: PrInfo, comment: string): Promise<boolean> {
+    return onBranch(pr.head, async () => {
+      try {
+        const id = /Backlog: (\S+)/.exec(pr.body)?.[1] ?? `pr-${pr.number}`;
+        const result = await deps.agent({
+          issue: { id, title: pr.title, body: pr.body }, mode: "fixup", reviewComment: comment,
+          maxTurns: LIMITS.fixupTurns, maxMinutes: LIMITS.issueMinutes,
+        });
+        if (!result.ok) throw new Error(`${result.reason}: ${result.detail}`);
+        const changed = await git.changedFiles();
+        const allowed = changed.filter(isAllowedWrite);
+        if (!allowed.length) throw new Error("the agent changed nothing");
+        // Restored first, so a tampered materialize script never takes effect.
+        await git.restore(changed.filter((path) => !isAllowedWrite(path)));
+        const all = await deps.materialize("all");
+        if (!all) throw new Error("apps/all could not be generated");
+        await writeFolder(join(root, "apps", "all"), all);
+        await git.commitPaths(`${CANONICAL_FIXUP_MESSAGE}\n\n${ATTRIBUTION}`, [...allowed, "apps/all"]);
+      } catch (error) {
+        log("fixup-failed", { pr: pr.number, reason: message(error) });
+        return false;
+      }
+      await git.push(pr.head);
+      return true;
+    });
+  }
+
+  async function canonicalPr(pr: PrInfo, others: PrInfo[], oldest: boolean, closed: Set<number>): Promise<void> {
+    const { snapshot, head } = await snapshotOf(pr);
+    const seed = /Backlog: (\S+)/.exec(pr.body)?.[1] ?? String(pr.number);
+    const next = planReview(seed, logins, snapshot, deps.now());
+    const fixups = snapshot.commits.filter((c) => subject(c.message) === CANONICAL_FIXUP_MESSAGE).length;
+    const approve = () => review(pr, seed, { kind: "approve", reviewer: merger.login });
+
+    if (next?.kind === "fixup") {
+      // One attempt: without a commit nothing would ever stop a retry, so approve instead.
+      if (fixups >= LIMITS.fixupAttempts) return approve();
+      const request = snapshot.reviews.filter((r) => r.login === merger.login && r.state === "CHANGES_REQUESTED").at(-1);
+      if (dryRun || (await fixup(pr, request?.body ?? ""))) return act("fixup", { pr: pr.number }, async () => {});
+      return approve();
+    }
+    if (next && next.kind !== "merge") return review(pr, seed, next);
+    if (!oldest) return;
+
+    if (next) {
+      // Merging a PR still based on another branch would merge it into that branch.
+      if (pr.base !== "main") return restack(pr, closed);
+      try {
+        await act("merge", { pr: pr.number }, () => merger.github.merge(pr.number));
+      } catch (error) {
+        if (!unmergeable(error)) throw error;
+        return restack(pr, closed);
+      }
+      await refreshMain();
+      for (const other of others) await guard(`restack #${other.number}`, () => restack(other, closed));
+      return;
+    }
+
+    const approvedByAll = logins.every((login) => snapshot.reviews.some((r) => r.login === login && r.state === "APPROVED"));
+    const failed = approvedByAll && head ? await github.failedChecks(head) : [];
+    if (!failed.length) return;
+    const attempts = fixups + snapshot.comments.filter((c) => c.body === FAILED_FIX_COMMENT).length;
+    if (attempts >= LIMITS.fixupAttempts) return closeAndCancel(pr, "its required checks kept failing");
+    if (dryRun || (await fixup(pr, `The required CI checks failed:\n${failed.join("\n")}`))) {
+      return act("fixup", { pr: pr.number }, async () => {});
+    }
+    await act("fixup-failed", { pr: pr.number }, () => github.postComment(pr.number, FAILED_FIX_COMMENT));
+  }
+
+  async function openSync(env: string): Promise<void> {
+    const next = await deps.materialize(env);
+    if (!next) throw new Error(`apps/${env} could not be generated`);
+    const current = await deps.readFolder(env);
+    if (isSynced(current, next)) return;
+
+    const label = `env:${env}`;
+    const merged = async (kind: string) =>
+      (await github.listPrs({ state: "closed", labels: [LABELS.bot, kind] })).filter((pr) => pr.merged).sort(byNumber);
+    const carried = Math.max(0, ...(await merged(label)).flatMap((pr) => parsePrRefs(pr.body).canonical));
+    const unsynced = (await merged(LABELS.canonical)).filter((pr) => pr.number > carried);
+    const newest = unsynced.at(-1);
+    if (newest?.mergedAt) {
+      const wait = delayMinutes(`${env}:${newest.number}`, "replication", DELAYS.replication) * 60_000;
+      if (deps.now().getTime() < newest.mergedAt.getTime() + wait) return;
+    }
+
+    await act(`sync:${env}`, { env, canonical: newest?.number }, async () => {
+      const fixupSha = newest
+        ? (await github.commits(newest.number)).filter((c) => subject(c.message).startsWith(CANONICAL_FIXUP_MESSAGE)).at(-1)?.sha
+        : undefined;
+      const before = fixupSha ? await deps.materialize(env, { reverseFixupSha: fixupSha }) : null;
+      // An empty commit fails, and a pre-fixup folder equal to the fixed one leaves commit B empty.
+      const staged = before && !isSynced(before, next) && !isSynced(before, current) ? before : null;
+
+      const source = newest ? `canonical #${newest.number}` : "main";
+      const title = `chore(${env}): sync app/ from ${source}`;
+      const ticket = newest ? parsePrRefs(newest.body).ticket : null;
+      const body = [
+        `Sync apps/${env}/ from ${newest ? "the merged change in app/" : "app/ on main"}.`,
+        "",
+        ...(ticket ? [`Refs ${ticket}`] : []),
+        ...(unsynced.length ? [`Canonical: ${unsynced.map((pr) => `#${pr.number}`).join(", ")}`] : []),
+        `Fixup: ${staged ? fixupSha : "none"}`,
+        "",
+        FOOTER,
+      ].join("\n");
+
+      let branch = `dev-bot/env-${env}-${newest?.number ?? "main"}-${deps.now().getTime()}`;
+      try {
+        await git.checkoutNewBranch(branch, "main");
+      } catch {
+        branch += "-2";
+        await git.checkoutNewBranch(branch, "main");
+      }
+      try {
+        await writeFolder(join(root, "apps", env), staged ?? next);
+        await git.commitPaths(`${title}\n\n${ATTRIBUTION}`, [`apps/${env}`]);
+        await git.push(branch);
+        await github.ensureLabel(LABELS.bot);
+        await github.ensureLabel(label);
+        try {
+          await github.createPr({ head: branch, base: "main", title, body, labels: [LABELS.bot, label] });
+        } catch (error) {
+          // createPr can fail after the PR exists (adding labels), leaving one nothing would find.
+          const stray = (await github.listPrs({ state: "open" })).filter((pr) => pr.head === branch);
+          for (const pr of stray) await github.closePr(pr.number);
+          throw error;
+        }
+      } finally {
+        await git.discard();
+        await git.checkout("main");
+      }
+    });
+  }
+
+  async function envPr(pr: PrInfo, env: string): Promise<void> {
+    const { snapshot } = await snapshotOf(pr);
+    const sha = parsePrRefs(pr.body).fixup;
+    snapshot.canFixup = sha !== null;
+    snapshot.hasPendingFixup = sha !== null && !snapshot.commits.some((c) => subject(c.message) === fixupMessage(env));
+    const seed = `${env}:${pr.number}`;
+    const next = planReview(seed, logins, snapshot, deps.now());
+    if (!next) return;
+    const close = (reason: string) => act("close", { pr: pr.number, reason }, () => github.closePr(pr.number));
+
+    if (next.kind === "push-fixup") {
+      // Generated while main is still checked out.
+      const fixed = await deps.materialize(env);
+      if (!fixed) throw new Error(`apps/${env} could not be generated`);
+      try {
+        await act("push-fixup", { pr: pr.number }, () => onBranch(pr.head, async () => {
+          await writeFolder(join(root, "apps", env), fixed);
+          await git.commitPaths(`${fixupMessage(env)}\n\n${ATTRIBUTION}`, [`apps/${env}`]);
+          await git.push(pr.head);
+        }));
+      } catch (error) {
+        // The next tick sees the env out of sync and opens a fresh PR.
+        await close(message(error));
+      }
+      return;
+    }
+    if (next.kind !== "merge") return review(pr, seed, next);
+    try {
+      await act("merge", { pr: pr.number }, () => merger.github.merge(pr.number));
+    } catch (error) {
+      if (!unmergeable(error)) throw error;
+      return close("it cannot be merged into main");
+    }
+    await refreshMain();
+  }
+
+  async function portbackPr(pr: PrInfo): Promise<void> {
+    const { snapshot } = await snapshotOf(pr);
+    if (!snapshot.checksGreen) return;
+    if (!snapshot.reviews.some((r) => logins.includes(r.login) && r.state === "APPROVED")) {
+      return act("approve", { pr: pr.number }, () => merger.github.postReview(pr.number, "APPROVE", "LGTM"));
+    }
+    await act("merge", { pr: pr.number }, () => merger.github.merge(pr.number));
+    await refreshMain();
+  }
+
+  // Run every tick: a change that leaves the env folders alone never gets an env PR.
+  async function finishTickets(): Promise<void> {
+    const canonical = (await github.listPrs({ state: "closed", labels: [LABELS.bot, LABELS.canonical] }))
+      .filter((pr) => pr.merged);
+    if (!canonical.length) return;
+    const open = (await linear.issues(false)).filter((issue) => issue.state === "In Review"
+      && issue.labels.some((label) => label.toLowerCase() === LABELS.bot));
+    const merged = open.flatMap((ticket) => {
+      const pr = canonical.find((p) => parsePrRefs(p.body).ticket === ticket.identifier);
+      return pr ? [{ ticket, pr }] : [];
+    });
+    if (!merged.length) return;
+    for (const env of envs) {
+      const next = await deps.materialize(env);
+      if (!next || !isSynced(await deps.readFolder(env), next)) return;
+    }
+    const synced = (await github.listPrs({ state: "closed", labels: [LABELS.bot] }))
+      .filter((pr) => pr.merged && envOf(pr)).sort(byNumber);
+    for (const { ticket, pr } of merged) {
+      const links = synced.filter((p) => parsePrRefs(p.body).canonical.includes(pr.number)).map((p) => `#${p.number}`);
+      await guard(`ticket ${ticket.identifier}`, () => act("ticket-done", { ticket: ticket.identifier }, async () => {
+        await linear.setState(ticket.id, "Done");
+        await linear.comment(ticket.id, `Merged in ${links.join(", ") || `#${pr.number}`}`);
+      }));
+    }
+  }
+
+  // The tick discards uncommitted changes between branches, which must never be someone's work.
+  if (!dryRun && (await git.changedFiles()).length) throw new Error("working tree is not clean");
+  await refreshMain();
+  const openPrs = async (...labels: string[]) =>
+    (await github.listPrs({ state: "open", labels: [LABELS.bot, ...labels] })).sort(byNumber);
+
+  const canonical = await openPrs(LABELS.canonical);
+  const closed = new Set<number>();
+  for (const [index, pr] of canonical.entries()) {
+    if (closed.has(pr.number)) continue;
+    await guard(`canonical #${pr.number}`, () => canonicalPr(pr, canonical.slice(index + 1), index === 0, closed));
+  }
+
+  const waiting = new Set((await openPrs()).map(envOf));
+  for (const env of envs) {
+    if (!waiting.has(env)) await guard(`sync ${env}`, () => openSync(env));
+  }
+
+  for (const pr of await openPrs()) {
+    const env = envOf(pr);
+    if (env && envs.includes(env)) await guard(`env #${pr.number}`, () => envPr(pr, env));
+  }
+
+  for (const pr of await openPrs(LABELS.portback)) {
+    await guard(`port-back #${pr.number}`, () => portbackPr(pr));
+  }
+
+  await guard("tickets", finishTickets);
+  return report;
+}
+
+/** The login behind a token: a wrong name would make the tick repeat that account's reviews. */
+async function loginOf(token: string): Promise<string> {
+  const res = await fetch("https://api.github.com/user", {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`GitHub ${res.status} GET /user for a reviewer token`);
+  return ((await res.json()) as { login: string }).login;
+}
+
+async function main(): Promise<void> {
+  const dryRun = process.argv.includes("--dry-run") || process.env.DEV_BOT_DRY_RUN === "true";
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const token = requireEnv("BOT_AUTHOR_TOKEN");
+  // A dry run writes nothing, so it can do without the model key and the reviewer tokens.
+  const apiKey = dryRun ? "" : requireEnv("FIREWORKS_API_KEY");
+  if (!dryRun) requireEnv("BOT_REVIEWER_A_TOKEN");
+  const reviewers = await Promise.all(reviewersFor(process.env).map(async (reviewer) => ({
+    login: reviewer.token ? await loginOf(reviewer.token) : reviewer.login,
+    github: makeGithub(reviewer.token || token),
+  })));
+  const run = makeRun(COMMAND_TIMEOUT_MS, childEnv(process.env));
+  const { envs } = JSON.parse(readFileSync(join(root, "envs.json"), "utf8")) as { envs: Record<string, unknown> };
+
+  const report = await runTick({
+    linear: makeLinear(requireEnv("LINEAR_API_KEY")),
+    github: makeGithub(token),
+    reviewers,
+    git: makeGit(root, { name: AUTHOR_NAME, email: AUTHOR_EMAIL }, `https://x-access-token:${token}@github.com/${REPO}.git`),
+    agent: (opts) => runAgent({ root, chat: makeChat(apiKey, opts.issue.id.startsWith("feat-") ? "feature" : "fix"), run }, opts),
+    materialize: (env, opts) => (opts?.reverseFixupSha
+      ? materializeReverted(root, env, opts.reverseFixupSha)
+      : materializeFolder(root, join(root, "app"), env)),
+    readFolder: (env) => readFolder(join(root, "apps", env)),
+    root,
+    now: () => new Date(),
+    envs: Object.keys(envs),
+    // stderr, so that stdout holds only the report.
+    log: (event, fields) => console.error(JSON.stringify({ event, ...fields })),
+  }, { dryRun });
+
+  console.log(JSON.stringify(report));
+  if (report.errors.length) process.exitCode = 1;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

@@ -4,6 +4,7 @@ import type { IssueComment, Review } from "./schedule.ts";
 export interface PrInfo {
   number: number; title: string; body: string; head: string; base: string;
   state: "open" | "closed"; merged: boolean; createdAt: Date; labels: string[];
+  mergedAt?: Date | null;
   user: string; mergeCommitSha: string | null;
 }
 export interface GithubClient {
@@ -21,6 +22,8 @@ export interface GithubClient {
   updateBase(n: number, base: string): Promise<void>;
   ensureLabel(name: string): Promise<void>;
   checksGreen(sha: string): Promise<boolean>;
+  /** Required check runs that finished unsuccessfully; pending runs are not listed. */
+  failedChecks(sha: string): Promise<string[]>;
 }
 
 export const REQUIRED_CHECKS = ["app", "scripts", "bot", "dev-bot"] as const;
@@ -37,6 +40,7 @@ const toPr = (raw: RawPr): PrInfo => ({
   state: raw.state, merged: raw.merged ?? Boolean(raw.merged_at), createdAt: new Date(raw.created_at),
   labels: raw.labels.map((label) => label.name), user: raw.user?.login ?? "",
   mergeCommitSha: raw.merge_commit_sha,
+  mergedAt: raw.merged_at ? new Date(raw.merged_at) : null,
 });
 
 export function makeGithub(token: string, fetchImpl: typeof fetch = fetch): GithubClient {
@@ -61,6 +65,12 @@ export function makeGithub(token: string, fetchImpl: typeof fetch = fetch): Gith
     const res = await send(method, path, body);
     if (!res.ok) await fail(res, method, path);
     return (await res.json()) as T;
+  }
+
+  async function checkRuns(sha: string) {
+    const path = `/commits/${sha}/check-runs?per_page=100`;
+    type Run = { name: string; status: string; conclusion: string | null; output?: { title: string | null; summary: string | null } };
+    return (await api<{ check_runs: Run[] }>("GET", path)).check_runs;
   }
 
   return {
@@ -147,14 +157,20 @@ export function makeGithub(token: string, fetchImpl: typeof fetch = fetch): Gith
     },
 
     async checksGreen(sha) {
-      const { check_runs: runs } = await api<{ check_runs: Array<{ name: string; status: string; conclusion: string | null }> }>(
-        "GET", `/commits/${sha}/check-runs?per_page=100`,
-      );
+      const runs = await checkRuns(sha);
       // One name can have several runs (push and pull_request); all of them must pass.
       return REQUIRED_CHECKS.every((name) => {
         const named = runs.filter((run) => run.name === name);
         return named.length > 0 && named.every((run) => run.status === "completed" && run.conclusion === "success");
       });
+    },
+
+    async failedChecks(sha) {
+      const required: readonly string[] = REQUIRED_CHECKS;
+      return (await checkRuns(sha))
+        .filter((run) => required.includes(run.name) && run.status === "completed"
+          && (run.conclusion === "failure" || run.conclusion === "timed_out"))
+        .map((run) => [`${run.name}: ${run.conclusion}`, run.output?.title, run.output?.summary].filter(Boolean).join("\n"));
     },
   };
 }
