@@ -60,12 +60,12 @@ export function makeLinear(apiKey: string, fetchImpl: typeof fetch = fetch): Lin
     return team.id;
   }
 
-  async function teamNodes(id: string, field: "labels" | "states"): Promise<Named[]> {
-    const data = await gql<{ team: Record<string, { nodes: Named[] }> }>(
-      `query($id: String!) { team(id: $id) { ${field}(first: 100) { nodes { id name } } } }`,
+  async function teamStates(id: string): Promise<Named[]> {
+    const data = await gql<{ team: { states: { nodes: Named[] } } }>(
+      "query($id: String!) { team(id: $id) { states(first: 100) { nodes { id name } } } }",
       { id },
     );
-    return data.team[field].nodes;
+    return data.team.states.nodes;
   }
 
   return {
@@ -92,9 +92,14 @@ export function makeLinear(apiKey: string, fetchImpl: typeof fetch = fetch): Lin
     },
 
     async ensureLabel(name) {
-      const team = await teamId();
-      const found = (await teamNodes(team, "labels")).find((label) => label.name === name);
+      // Label names collide case-insensitively across the workspace and the team, so search both.
+      const existing = await gql<{ issueLabels: { nodes: Array<{ id: string; team: { key: string } | null }> } }>(
+        "query($name: String!) { issueLabels(filter: { name: { eqIgnoreCase: $name } }) { nodes { id name team { key } } } }",
+        { name },
+      );
+      const found = existing.issueLabels.nodes.find((label) => !label.team || label.team.key === LINEAR_TEAM_KEY);
       if (found) return found.id;
+      const team = await teamId();
       const data = await gql<{ issueLabelCreate: { issueLabel: { id: string } } }>(
         "mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id } } }",
         { input: { teamId: team, name } },
@@ -104,7 +109,7 @@ export function makeLinear(apiKey: string, fetchImpl: typeof fetch = fetch): Lin
 
     async ensureState(name, type) {
       const team = await teamId();
-      const found = (await teamNodes(team, "states")).find((state) => state.name === name);
+      const found = (await teamStates(team)).find((state) => state.name === name);
       if (found) return found.id;
       // Linear requires a color when creating a workflow state.
       const data = await gql<{ workflowStateCreate: { workflowState: { id: string } } }>(
@@ -123,7 +128,7 @@ export function makeLinear(apiKey: string, fetchImpl: typeof fetch = fetch): Lin
     },
 
     async setState(issueId, stateName) {
-      const state = (await teamNodes(await teamId(), "states")).find((s) => s.name === stateName);
+      const state = (await teamStates(await teamId())).find((s) => s.name === stateName);
       if (!state) throw new Error(`Linear state "${stateName}" not found`);
       await gql(
         "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
@@ -148,10 +153,12 @@ export function pickedCounts(
   issues: LinearIssue[],
   labels: { bot: string; feature: string; fix: string },
 ): { feature: number; fix: number } {
-  const ours = issues.filter((issue) => issue.labels.includes(labels.bot));
+  // ensureLabel reuses existing labels whatever their case, so match the same way.
+  const has = (issue: LinearIssue, name: string) => issue.labels.some((l) => l.toLowerCase() === name.toLowerCase());
+  const ours = issues.filter((issue) => has(issue, labels.bot));
   return {
-    feature: ours.filter((issue) => issue.labels.includes(labels.feature)).length,
-    fix: ours.filter((issue) => issue.labels.includes(labels.fix)).length,
+    feature: ours.filter((issue) => has(issue, labels.feature)).length,
+    fix: ours.filter((issue) => has(issue, labels.fix)).length,
   };
 }
 

@@ -46,3 +46,42 @@ test("issues() sends the raw key, includeArchived and follows pagination", async
   assert.match(calls[0].body, /includeArchived/);
   assert.match(calls[1].body, /"after":"c1"/);
 });
+
+function labelFetch(existing: Array<{ id: string; name: string; team: { key: string } | null }>) {
+  const calls: Array<{ query: string; variables: Record<string, unknown> }> = [];
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    const call = JSON.parse(String(init.body));
+    calls.push(call);
+    const data = call.query.includes("issueLabelCreate") ? { issueLabelCreate: { issueLabel: { id: "created" } } }
+      : call.query.includes("issueLabels(") ? { issueLabels: { nodes: existing } }
+      : { teams: { nodes: [{ id: "team-id" }] } };
+    return new Response(JSON.stringify({ data }), { status: 200 });
+  }) as typeof fetch;
+  const creates = () => calls.filter((c) => c.query.includes("issueLabelCreate"));
+  return { fetchImpl, calls, creates };
+}
+
+test("ensureLabel reuses a workspace-level label", async () => {
+  const fake = labelFetch([{ id: "ws", name: "fix", team: null }]);
+  assert.equal(await makeLinear("k", fake.fetchImpl).ensureLabel("fix"), "ws");
+  assert.equal(fake.creates().length, 0);
+});
+
+test("ensureLabel reuses a team label whose case differs", async () => {
+  const fake = labelFetch([{ id: "cased", name: "Feature", team: { key: "TAL" } }]);
+  assert.equal(await makeLinear("k", fake.fetchImpl).ensureLabel("feature"), "cased");
+  assert.match(fake.calls[0].query, /eqIgnoreCase/);
+  assert.deepEqual(fake.calls[0].variables, { name: "feature" });
+  assert.equal(fake.creates().length, 0);
+});
+
+test("ensureLabel creates a team label when only another team has the name", async () => {
+  const fake = labelFetch([{ id: "other", name: "dev-bot", team: { key: "OTH" } }]);
+  assert.equal(await makeLinear("k", fake.fetchImpl).ensureLabel("dev-bot"), "created");
+  assert.deepEqual(fake.creates().map((c) => c.variables), [{ input: { teamId: "team-id", name: "dev-bot" } }]);
+});
+
+test("pickedCounts matches label names regardless of case", () => {
+  const issues = [issue({ labels: ["Dev-Bot", "Feature"] })];
+  assert.deepEqual(pickedCounts(issues, { bot: "dev-bot", feature: "feature", fix: "fix" }), { feature: 1, fix: 0 });
+});
