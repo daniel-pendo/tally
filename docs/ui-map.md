@@ -148,7 +148,7 @@ No inline edit/delete affordances on the dashboard itself.
 ```ts
 {
   type: enum("income" | "expense")
-  amount: number, positive (> 0)
+  amount: number, positive (> 0) — string input is normalized before validation: comma and dot are both accepted as the decimal separator ("12,50" saves as 12.50, "1.234,56" and "1,234.56" both parse); more than two decimal places (e.g. "12.505") is rejected with the standard amount error message
   categoryId: string, min 1
   description: string, min 1, max 100
   date: string, min 1           // yyyy-MM-dd, native <input type="date">
@@ -538,7 +538,7 @@ Sonner, portaled top-right, NOT dialogs, auto-dismiss. Assert promptly after the
 | Sign in | password | non-empty only |
 | Workspace setup / settings | name | 1–50 chars |
 | Workspace setup / settings | currency, locale | select-only, always valid |
-| Transaction | amount | > 0 |
+| Transaction | amount | > 0; comma or dot accepted as decimal separator, normalized on save; more than two decimal places rejected |
 | Transaction | description | 1–100 chars |
 | Transaction | categoryId | required, must match current type's scope |
 | Transaction | date | required, `yyyy-MM-dd` |
