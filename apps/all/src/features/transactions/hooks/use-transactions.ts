@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { getCategoriesByWorkspaceId } from "@/lib/db/repositories/categories.repo";
 import { getBudgetsByWorkspaceId } from "@/lib/db/repositories/budgets.repo";
 import { checkBudgetThresholds } from "@/features/budgets/lib/budget-alerts";
-import { useDataChanged } from "@/shared/lib/data-events";
+import { emitDataChanged, useDataChanged } from "@/shared/lib/data-events";
 import type { Category, Transaction } from "@/types";
 
 export async function notifyBudgetThreshold(
@@ -126,6 +126,9 @@ export function useTransactions(workspaceId: string): UseTransactionsReturn {
     async (id: string) => {
       await deleteTransaction(id);
       await reload();
+      // Notify other mounted hooks (dashboard stats, budgets, etc.) so category
+      // totals recompute without a full page reload.
+      emitDataChanged();
     },
     [reload]
   );
