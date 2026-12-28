@@ -6,8 +6,15 @@
 **Lint is deliberately not a gate**, in CI or in the agent's check: `app/` has pre-existing
 lint errors (`react-hooks` and `react-refresh` rules). Run `cd app && npm run lint` by hand if you want it.
 
-**Before merging the dev-bot to `main`:** the two crons start as soon as the workflows land there.
-Do section 1 and set `DEV_BOT_PORTBACK_SINCE` (section 6) first, then disable both until go-live:
+**Before merging the dev-bot to `main`:** set the secrets (section 1) and the go-live variable:
+
+```bash
+gh variable set DEV_BOT_PORTBACK_SINCE --body "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+```
+
+**Immediately after merging** (pick a time well away from 13:37 UTC, when the daily cron fires),
+turn both crons off until go-live. GitHub does not know these workflows until they are on `main`,
+so this cannot be done earlier.
 
 ```bash
 gh workflow disable dev-bot-daily.yml
@@ -134,20 +141,26 @@ Review and merge the PR it opens. The tick ignores it, so approve it or merge it
 
 ## 6. Go live
 
-Set the go-live time **before the first tick**. Merged Novus PRs older than it are ignored; without
-it, the Novus PRs that were ported by hand hold both envs forever.
+The go-live time must be set **before the first tick**. Merged Novus PRs older than it are ignored;
+without it, the Novus PRs that were ported by hand hold both envs forever.
+
+**Skip this command if the variable is already set** (check with `gh variable list`). Moving the
+cutoff forward would stop a port-back that failed in between from holding env syncs.
 
 ```bash
 gh variable set DEV_BOT_PORTBACK_SINCE --body "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ```
 
-Run one tick dry, read its log, then turn the crons on:
+Run one tick dry, read its log, then enable the daily cron:
 
 ```bash
 gh workflow enable dev-bot-tick.yml
 gh workflow run dev-bot-tick.yml -f dry_run=true
-gh workflow enable dev-bot-daily.yml
+gh workflow enable dev-bot-daily.yml    # only after the dry run's log looks right
 ```
+
+Enabling the tick also turns its 15-minute cron on, so a real tick can run before you have read the
+log. To stop it, disable `dev-bot-tick.yml` again.
 
 The first canonical PRs appear after the next daily run (13:37 UTC).
 

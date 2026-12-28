@@ -6,14 +6,6 @@ on:
   pull_request:
     types: [closed]
 
-# Every dev-bot workflow writes to the same branches and PRs, so they run one at a
-# time. `queue: max` keeps every waiting run: by default a newer one replaces the
-# pending one, and a port-back dropped that way holds its env until re-run by hand.
-concurrency:
-  group: dev-bot
-  cancel-in-progress: false
-  queue: max
-
 # The job token only reads. Writes go through the bot accounts' tokens.
 permissions:
   contents: read
@@ -24,6 +16,13 @@ jobs:
       github.event.pull_request.merged == true &&
       startsWith(github.event.pull_request.head.ref, 'novus/') &&
       !startsWith(github.event.pull_request.head.ref, 'novus/install-')
+    # On the job, not the workflow: a run skipped by the `if` above never waits in the group.
+    # Every dev-bot workflow writes to the same branches and PRs, so they run one at a time.
+    # `queue: max` keeps every waiting run: by default a newer one replaces the pending one.
+    concurrency:
+      group: dev-bot
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
