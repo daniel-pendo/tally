@@ -124,6 +124,7 @@ test("merge waits for its delay after the last approval", () => {
   const approved = pr({ reviews: [review("review-a", "COMMENTED", 30), review("review-a", "APPROVED", 60)] });
   assert.equal(planReview(s, ["review-a"], approved, at(60)), null);
   assert.equal(planReview(s, ["review-a"], approved, at(75))?.kind, "merge");
+  assert.equal(planReview(s, ["review-a"], { ...approved, checksGreen: false }, at(75)), null);
 });
 
 test("pick returns a member of its pool, deterministically", () => {
@@ -157,4 +158,19 @@ test("canFixup: false still counts the approve delay from an already pushed fixu
   });
   assert.equal(planReview(seedWhere(true), ["review-a"], snapshot, at(601)), null);
   assert.equal(planReview(seedWhere(true), ["review-a"], snapshot, at(1000))?.kind, "approve");
+});
+
+test("an approval by reviewers[0] ends the cycle when the fixup never landed", () => {
+  const s = seedWhere(true);
+  const reviews = [
+    review("review-a", "COMMENTED", 30),
+    review("review-a", "CHANGES_REQUESTED", 90),
+    review("review-a", "APPROVED", 120),
+  ];
+  for (const hasPendingFixup of [false, true]) {
+    assert.equal(planReview(s, ["review-a"], pr({ reviews, hasPendingFixup }), at(500))?.kind, "merge");
+  }
+  const two = pr({ reviews: [...reviews, review("review-b", "COMMENTED", 40)] });
+  const next = planReview(s, ["review-a", "review-b"], two, at(500));
+  assert.deepEqual({ kind: next?.kind, reviewer: next?.reviewer }, { kind: "approve", reviewer: "review-b" });
 });

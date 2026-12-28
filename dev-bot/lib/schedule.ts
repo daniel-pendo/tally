@@ -52,8 +52,10 @@ export function planReview(seed: string, reviewers: string[], pr: PrSnapshot, no
       { name: "request-changes", delay: DELAYS.requestChanges, action: { kind: "request-changes", reviewer: reviewers[0] }, doneAt: requestedAt },
       { name: "fixup", delay: FIXUP, action: { kind: pr.hasPendingFixup ? "push-fixup" : "fixup" }, doneAt: fixedAt },
     ];
-    // Without canFixup only finished steps stay, as the anchor for the approve delay.
-    steps.push(...(pr.canFixup === false ? cycle.filter((step) => step.doneAt) : cycle));
+    // The cycle is over when no fixup is possible or reviewers[0] approved anyway; only
+    // finished steps stay, as the anchor for the approve delay.
+    const over = pr.canFixup === false || reviewAt(reviewers[0], "APPROVED") !== undefined;
+    steps.push(...(over ? cycle.filter((step) => step.doneAt) : cycle));
   }
 
   const approvals = reviewers.map((reviewer) => reviewAt(reviewer, "APPROVED"));
