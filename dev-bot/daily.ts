@@ -160,11 +160,12 @@ export async function runDaily(deps: DailyDeps, { dryRun }: { dryRun: boolean })
   };
 
   for (const issue of picked) {
+    const description = `${issue.body}\n\nBacklog: ${issue.id}`;
     let ticket: LinearIssue;
     try {
       ticket = await linear.createIssue({
         title: issue.title,
-        description: `${issue.body}\n\nBacklog: ${issue.id}`,
+        description,
         labelIds: [setup.labelIds.bot, setup.labelIds[issue.type]],
         stateId: setup.inProgress,
       });
@@ -213,6 +214,8 @@ export async function runDaily(deps: DailyDeps, { dryRun }: { dryRun: boolean })
     report.opened.push(number);
     previous = branch;
     log("opened", { id: issue.id, pr: number, ticket: ticket.identifier });
+    // The orphan check reads this line, so it is written on its own, whatever the state change does.
+    await attempt(deps, `PR line ${ticket.identifier}`, () => linear.updateDescription(ticket.id, `${description}\nPR: #${number}`));
     await attempt(deps, `review state ${ticket.identifier}`, () => linear.setState(ticket.id, "In Review"));
     await attempt(deps, `PR comment ${ticket.identifier}`, () => linear.comment(ticket.id, `PR: #${number}`));
     await git.discard();

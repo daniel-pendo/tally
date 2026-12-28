@@ -11,6 +11,7 @@ export interface LinearClient {
   ensureState(name: string, type: "started" | "completed"): Promise<string>;
   createIssue(input: { title: string; description: string; labelIds: string[]; stateId: string }): Promise<LinearIssue>;
   setState(issueId: string, stateName: string): Promise<void>;
+  updateDescription(issueId: string, description: string): Promise<void>;
   comment(issueId: string, body: string): Promise<void>;
   archive(issueId: string): Promise<void>;
 }
@@ -133,6 +134,13 @@ export function makeLinear(apiKey: string, fetchImpl: typeof fetch = fetch): Lin
       await gql(
         "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
         { id: issueId, input: { stateId: state.id } },
+      );
+    },
+
+    async updateDescription(issueId, description) {
+      await gql(
+        "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
+        { id: issueId, input: { description } },
       );
     },
 

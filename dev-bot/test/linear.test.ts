@@ -85,3 +85,15 @@ test("pickedCounts matches label names regardless of case", () => {
   const issues = [issue({ labels: ["Dev-Bot", "Feature"] })];
   assert.deepEqual(pickedCounts(issues, { bot: "dev-bot", feature: "feature", fix: "fix" }), { feature: 1, fix: 0 });
 });
+
+test("updateDescription sends issueUpdate with the description", async () => {
+  const calls: Array<{ query: string; variables: unknown }> = [];
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify({ data: { issueUpdate: { success: true } } }), { status: 200 });
+  }) as typeof fetch;
+  await makeLinear("k", fetchImpl).updateDescription("issue-1", "b\nPR: #7");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].query, /issueUpdate/);
+  assert.deepEqual(calls[0].variables, { id: "issue-1", input: { description: "b\nPR: #7" } });
+});

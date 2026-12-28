@@ -30,6 +30,8 @@ interface FakeOptions {
   remoteBranches?: string[];
   commentFails?: boolean;
   prFailsAfterCreate?: boolean;
+  setStateFails?: boolean;
+  descriptions?: Map<string, string>;
 }
 
 function ticket(n: number, over: Partial<LinearIssue>): LinearIssue {
@@ -72,7 +74,14 @@ function fakeDeps(o: FakeOptions): DailyDeps {
         calls.push(`ticket:create:${input.title}`);
         return ticket(nextTicket++, { state: "In Progress", description: input.description });
       },
-      setState: async (id, state) => { calls.push(`ticket:set:${id}:${state}`); },
+      setState: async (id, state) => {
+        if (o.setStateFails && state === "In Review") throw new Error("setState failed");
+        calls.push(`ticket:set:${id}:${state}`);
+      },
+      updateDescription: async (id, description) => {
+        calls.push(`ticket:describe:${id}`);
+        o.descriptions?.set(id, description);
+      },
       comment: async (id, body) => {
         if (o.commentFails && body.startsWith("PR:")) throw new Error("comment failed");
         calls.push(`ticket:comment:${id}:${body}`);
@@ -198,7 +207,19 @@ test("cancels orphans older than 2h and archives Done issues older than 7 days",
   assert.deepEqual(report.canceled, ["TAL-90"]);
   assert.equal(report.archived, 1);
   assert.ok(calls.includes("ticket:set:id-90:Canceled"));
+  // TAL-92 is just as old, but its description records a PR.
+  assert.ok(!calls.includes("ticket:set:id-92:Canceled"));
   assert.ok(calls.includes("ticket:archive:id-80"));
+});
+
+test("records the PR in each ticket description, even when the state change fails", async () => {
+  for (const setStateFails of [false, true]) {
+    const descriptions = new Map<string, string>();
+    await runDaily(fakeDeps({ calls: [], picked: { feature: 0, fix: 0 }, descriptions, setStateFails }), { dryRun: false });
+    assert.equal(descriptions.size, 4);
+    assert.equal(descriptions.get("id-100"), "b\n\nBacklog: feat-0001\nPR: #1");
+    assert.equal(descriptions.get("id-103"), "b\n\nBacklog: fix-0003\nPR: #4");
+  }
 });
 
 test("a failed agent cancels the ticket and continues with the next issue", async () => {
