@@ -46,8 +46,14 @@ const LOGO = Buffer.from([0x89, 0x50, 0x00, 0xff, 0xfe, 0x01]);
 
 type Files = Record<string, string | Buffer | null>;
 
-/** A repo with a bare remote, whose main has `merged` (a Novus PR) merged on top of the seed. */
-function scenario(merged: Files, opts: { head?: string; after?: Files } = {}) {
+/**
+ * A repo with a bare remote, whose main has a Novus PR (one commit per entry of `merged`) merged on top
+ * of the seed. As on GitHub, the PR's own commits survive only under the remote's refs/pull/7/head.
+ */
+function scenario(
+  merged: Files | Files[],
+  opts: { head?: string; after?: Files; method?: "merge" | "rebase"; noHeadRef?: boolean } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "portback-"));
   const remote = mkdtempSync(join(tmpdir(), "remote-"));
   const run = (args: string[], cwd = root) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
@@ -77,18 +83,38 @@ function scenario(merged: Files, opts: { head?: string; after?: Files } = {}) {
   });
   materialize(root);
   commit("seed");
+  const baseSha = run(["rev-parse", "HEAD"]).trim();
   run(["checkout", "-b", "change"]);
-  write(merged);
-  commit("novus change");
+  for (const files of Array.isArray(merged) ? merged : [merged]) {
+    write(files);
+    commit("novus change");
+  }
+  const headSha = run(["rev-parse", "HEAD"]).trim();
   run(["checkout", "main"]);
-  run(["-c", "user.name=seed", "-c", "user.email=seed@example.com", "-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", "Merge", "change"]);
+  const as = ["-c", "user.name=seed", "-c", "user.email=seed@example.com", "-c", "commit.gpgsign=false"];
+  if (opts.method === "rebase") {
+    write({ "README.md": "moved on\n" });
+    commit("unrelated");
+    run([...as, "cherry-pick", `${baseSha}..change`]);
+  } else {
+    run([...as, "merge", "--no-ff", "-m", "Merge", "change"]);
+  }
   const mergeSha = run(["rev-parse", "HEAD"]).trim();
   if (opts.after) { write(opts.after); commit("later"); }
   run(["push", `file://${remote}`, "main"]);
+  if (!opts.noHeadRef) run(["push", `file://${remote}`, "change:refs/pull/7/head"]);
+  if (opts.method === "rebase") {
+    // The checkout does not have the PR's commits until it fetches them.
+    run(["branch", "-D", "change"]);
+    run(["reflog", "expire", "--expire=now", "--all"]);
+    run(["gc", "--quiet", "--prune=now"]);
+    assert.throws(() => run(["cat-file", "-e", headSha]));
+  }
 
   const pr: PrInfo = {
     number: 7, title: "Track events", body: "", head: opts.head ?? "novus/track-events", base: "main",
     state: "closed", merged: true, createdAt: new Date(), labels: [], user: "novus", mergeCommitSha: mergeSha,
+    baseSha, headSha: opts.noHeadRef ? "0".repeat(40) : headSha,
   };
   const prs: PrInfo[] = [];
   const closed: number[] = [];
@@ -151,6 +177,22 @@ test("runPortback ports a merged Novus PR into app/ and opens a port-back PR", a
   assert.deepEqual(s.closed, []);
   // The scrum-ionchef folder that materialize rewrote is not left behind.
   assert.equal(s.run(["status", "--porcelain"]), "");
+});
+
+test("runPortback ports every commit of a rebase-merged PR", async () => {
+  const s = scenario(
+    [{ "apps/dev/src/first.ts": "export const first = 1;\n" }, { "apps/dev/src/second.ts": "export const second = 2;\n" }],
+    { method: "rebase" },
+  );
+  assert.deepEqual(await s.port(), { opened: 8 });
+  assert.equal(s.onBranch("app/src/first.ts"), "export const first = 1;\n");
+  assert.equal(s.onBranch("app/src/second.ts"), "export const second = 2;\n");
+});
+
+test("runPortback falls back to the merge commit when the PR head cannot be fetched", async () => {
+  const s = scenario({ "apps/dev/src/features/x.tsx": "x\n" }, { noHeadRef: true });
+  assert.deepEqual(await s.port(), { opened: 8 });
+  assert.equal(s.onBranch("app/src/features/x.tsx"), "x\n");
 });
 
 test("runPortback keeps what app/ gained since the Novus PR", async () => {

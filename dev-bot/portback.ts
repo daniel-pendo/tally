@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { requireEnv } from "./daily.ts";
 import { AUTHOR_EMAIL, AUTHOR_NAME, LABELS, REPO } from "./config.ts";
 import { makeGit, type Git } from "./lib/git.ts";
-import { makeGithub, type GithubClient } from "./lib/github.ts";
+import { makeGithub, type GithubClient, type PrInfo } from "./lib/github.ts";
 import { isSynced, loadMaterialize, materializeFolder, readFolder } from "./lib/replicate.ts";
 
 export interface PortbackDeps {
@@ -75,10 +75,10 @@ function withPlaceholder(path: string, bytes: Buffer | null): Buffer | null {
 }
 
 /**
- * Applies the merge commit's change to apps/<env> onto app/ in the working tree. Returns the paths
+ * Applies the change between two commits' apps/<env> onto app/ in the working tree. Returns the paths
  * that changed app/, and throws before writing anything when a file does not merge.
  */
-async function applyToApp(root: string, sha: string, files: Array<{ from: string; to: string }>): Promise<string[]> {
+async function applyToApp(root: string, [before, after]: [string, string], files: Array<{ from: string; to: string }>): Promise<string[]> {
   const writes = new Map<string, Buffer | null>();
   const conflicts: string[] = [];
   for (const { from, to } of files) {
@@ -88,14 +88,14 @@ async function applyToApp(root: string, sha: string, files: Array<{ from: string
       if (error.code === "ENOENT") return null;
       throw error;
     });
-    const base = withPlaceholder(to, await blob(root, `${sha}^1`, from));
-    const theirs = withPlaceholder(to, await blob(root, sha, from));
+    const base = withPlaceholder(to, await blob(root, before, from));
+    const theirs = withPlaceholder(to, await blob(root, after, from));
     const merged = await merge3(ours, base, theirs);
     if (merged === undefined) conflicts.push(`app/${to}`);
     else if (!same(ours, merged)) writes.set(to, merged);
   }
   if (conflicts.length) {
-    throw new Error(`port-back conflicts in ${conflicts.join(", ")}: port ${sha} by hand on a port-back/<pr> branch`);
+    throw new Error(`port-back conflicts in ${conflicts.join(", ")}: port ${before}..${after} by hand on a port-back/<pr> branch`);
   }
   for (const [to, content] of writes) {
     const target = join(root, "app", to);
@@ -107,6 +107,23 @@ async function applyToApp(root: string, sha: string, files: Array<{ from: string
     await writeFile(target, content);
   }
   return [...writes.keys()];
+}
+
+/**
+ * The commits to diff for the PR's own change: merge base to head, which holds whether the PR was
+ * merged, squashed or rebased. Without the head, the merge commit against its first parent, which
+ * covers only the last commit of a rebased PR.
+ */
+async function prRange({ git, root }: PortbackDeps, pr: PrInfo, mergeSha: string): Promise<[string, string]> {
+  // GitHub keeps refs/pull/<n>/head after the branch is deleted. A head already here needs no fetch.
+  const fetched = await git.fetch(`refs/pull/${pr.number}/head`).then(() => undefined, (error: Error) => error.message);
+  if (pr.baseSha && pr.headSha) {
+    const base = await gitBytes(root, ["merge-base", pr.baseSha, pr.headSha]).then((out) => out.toString().trim(), () => "");
+    // A base that already holds the head would make the change look empty.
+    if (base && base !== pr.headSha) return [base, pr.headSha];
+  }
+  console.error(JSON.stringify({ event: "portback-merge-commit-only", pr: pr.number, reason: fetched ?? "no usable base and head" }));
+  return [`${mergeSha}^1`, mergeSha];
 }
 
 export async function runPortback(deps: PortbackDeps, { prNumber }: { prNumber: number }): Promise<PortbackResult> {
@@ -127,9 +144,9 @@ export async function runPortback(deps: PortbackDeps, { prNumber }: { prNumber: 
   if ((await git.changedFiles()).length) throw new Error("working tree is not clean");
 
   await git.fetch();
-  const sha = pr.mergeCommitSha;
+  const range = await prRange(deps, pr, pr.mergeCommitSha);
   // Without --no-renames a rename lists only its new path, and the old file would stay in app/.
-  const changed = (await gitBytes(root, ["diff", "--name-only", "--no-renames", "-z", `${sha}^1`, sha, "--", "apps/"]))
+  const changed = (await gitBytes(root, ["diff", "--name-only", "--no-renames", "-z", ...range, "--", "apps/"]))
     .toString("utf8").split("\0").filter(Boolean);
   const { envs } = JSON.parse(await readFile(join(root, "envs.json"), "utf8")) as { envs: Record<string, unknown> };
   const touched = Object.keys(envs).filter((env) => changed.some((path) => path.startsWith(`apps/${env}/`)));
@@ -142,7 +159,7 @@ export async function runPortback(deps: PortbackDeps, { prNumber }: { prNumber: 
   const message = `${title}\n\n${CO_AUTHOR}`;
   await git.checkoutNewBranch(branch, "origin/main");
 
-  const ported = await applyToApp(root, sha, apply);
+  const ported = await applyToApp(root, range, apply);
   if (ported.length) {
     const materialize = await loadMaterialize();
     materialize(root);

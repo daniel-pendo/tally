@@ -6,6 +6,8 @@ export interface PrInfo {
   state: "open" | "closed"; merged: boolean; createdAt: Date; labels: string[];
   mergedAt?: Date | null;
   user: string; mergeCommitSha: string | null;
+  /** The tip of the PR's branch, and of its base branch when GitHub last recorded it. */
+  baseSha?: string; headSha?: string;
 }
 export interface GithubClient {
   listPrs(opts: { state: "open" | "closed"; labels?: string[]; base?: string }): Promise<PrInfo[]>;
@@ -29,7 +31,7 @@ export interface GithubClient {
 export const REQUIRED_CHECKS = ["app", "scripts", "bot", "dev-bot"] as const;
 
 interface RawPr {
-  number: number; title: string; body: string | null; head: { ref: string }; base: { ref: string };
+  number: number; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string; sha?: string };
   state: "open" | "closed"; merged?: boolean; merged_at?: string | null; created_at: string;
   labels: Array<{ name: string }>; user: { login: string } | null; merge_commit_sha: string | null;
 }
@@ -40,6 +42,8 @@ const toPr = (raw: RawPr): PrInfo => ({
   state: raw.state, merged: raw.merged ?? Boolean(raw.merged_at), createdAt: new Date(raw.created_at),
   labels: raw.labels.map((label) => label.name), user: raw.user?.login ?? "",
   mergeCommitSha: raw.merge_commit_sha,
+  baseSha: raw.base.sha,
+  headSha: raw.head.sha,
   mergedAt: raw.merged_at ? new Date(raw.merged_at) : null,
 });
 

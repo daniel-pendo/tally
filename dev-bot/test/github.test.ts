@@ -39,6 +39,12 @@ test("createPr applies labels through the issues API, which the pulls API cannot
   assert.deepEqual(pr.labels, ["dev-bot"]);
 });
 
+test("getPr reads the base and head shas", async () => {
+  const { gh } = fake(() => ({ body: { ...rawPr, head: { ref: "h", sha: "head1" }, base: { ref: "main", sha: "base1" } } }));
+  const pr = await gh.getPr(5);
+  assert.deepEqual([pr.head, pr.headSha, pr.base, pr.baseSha], ["h", "head1", "main", "base1"]);
+});
+
 test("listPrs keeps PRs with every label and reads merged from merged_at", async () => {
   // The list endpoint returns merged_at and no merged field.
   const { merged: _, ...listed } = rawPr;

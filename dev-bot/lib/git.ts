@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 
 export interface GitIdentity { name: string; email: string; }
 export interface Git {
-  /** Updates every refs/remotes/origin/* from the remote. */
-  fetch(): Promise<void>;
+  /** Updates every refs/remotes/origin/* from the remote; with a ref, only downloads that ref's commits. */
+  fetch(ref?: string): Promise<void>;
   checkout(ref: string): Promise<void>;
   checkoutNewBranch(name: string, from: string): Promise<void>;
   commitAll(message: string): Promise<void>;
@@ -86,8 +86,9 @@ export function makeGit(root: string, identity: GitIdentity, pushUrl: string): G
       await git("reset", "-q", "--hard", "HEAD");
       await git("clean", "-fdq");
     },
-    async fetch() {
-      await git("fetch", "--prune", pushUrl, "+refs/heads/*:refs/remotes/origin/*");
+    async fetch(ref) {
+      if (ref) await git("fetch", pushUrl, ref);
+      else await git("fetch", "--prune", pushUrl, "+refs/heads/*:refs/remotes/origin/*");
     },
     async checkout(ref) {
       await git("checkout", ref);
