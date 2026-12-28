@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { getCategoriesByWorkspaceId } from "@/lib/db/repositories/categories.repo";
 import { getBudgetsByWorkspaceId } from "@/lib/db/repositories/budgets.repo";
 import { checkBudgetThresholds } from "@/features/budgets/lib/budget-alerts";
-import { useDataChanged } from "@/shared/lib/data-events";
+import { emitDataChanged, useDataChanged } from "@/shared/lib/data-events";
 import type { Category, Transaction } from "@/types";
 
 export async function notifyBudgetThreshold(
@@ -54,6 +54,13 @@ export interface UseTransactionsReturn {
   reload: () => Promise<void>;
 }
 
+export function sortTransactions(transactions: Transaction[]): Transaction[] {
+  return [...transactions].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0;
+  });
+}
+
 export function useTransactions(workspaceId: string): UseTransactionsReturn {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -66,7 +73,7 @@ export function useTransactions(workspaceId: string): UseTransactionsReturn {
         getTransactionsByWorkspaceId(workspaceId),
         getCategoriesByWorkspaceId(workspaceId),
       ]);
-      setTransactions(txs);
+      setTransactions(sortTransactions(txs));
       setCategories(cats);
     } finally {
       setIsLoading(false);
@@ -119,6 +126,9 @@ export function useTransactions(workspaceId: string): UseTransactionsReturn {
     async (id: string) => {
       await deleteTransaction(id);
       await reload();
+      // Notify other mounted hooks (dashboard stats, budgets, etc.) so category
+      // totals recompute without a full page reload.
+      emitDataChanged();
     },
     [reload]
   );
