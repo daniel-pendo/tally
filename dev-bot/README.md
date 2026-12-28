@@ -46,7 +46,7 @@ Tests use fake GitHub, Linear and Fireworks; they never call the real services.
 | `npx tsx tick.ts --dry-run` | `LINEAR_API_KEY`, `BOT_AUTHOR_TOKEN` | prints the actions that are due; reads the checked-out `main`, so update it first |
 
 `portback.ts --pr <n>` and `backlog/generate.ts --out <file> [--count n]` have no dry run. Run a
-non-dry command only in a clean, throwaway checkout: it discards uncommitted changes.
+non-dry command only in a clean, throwaway checkout: it switches branches, discards changes and pushes.
 
 ## Env sync PRs: two commits
 

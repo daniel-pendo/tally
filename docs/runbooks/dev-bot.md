@@ -47,8 +47,8 @@ If they differ, edit `AUTHOR_LOGIN`, `AUTHOR_EMAIL` and `REVIEWER_LOGINS` in `de
 
 ## 2. Branch protection
 
-The check names are the job names in `.github/workflows/ci.yml`, so `ci.yml` must be on `main` and
-have run once.
+The check names are the job names in `.github/workflows/ci.yml`. Merge `ci.yml` to `main` first, or
+every PR waits on checks that never run.
 
 ```bash
 gh api -X PUT repos/daniel-pendo/tally/branches/main/protection --input - <<'JSON'
@@ -159,7 +159,7 @@ The first canonical PRs appear after the next daily run (13:37 UTC).
 | An env gets no sync PR | Look for `sync-blocked` in the tick run's log; nothing else reports it. It names the Novus PR waiting for its port-back. |
 | `sync-blocked`, and `port-back/<n>` is open | Merge it, or close it to drop the Novus change. |
 | `sync-blocked`, and there is no `port-back/<n>` | The *Port Back* run failed. If it was not a conflict, re-run it. On a conflict, port the change to `app/` by hand on a branch named `port-back/<n>`, run `node scripts/materialize.mjs`, and open a PR labelled `dev-bot` and `port-back`. |
-| Daily run fails with `working tree is not clean` | A step before it changed a tracked file; `npm ci` rewriting a lockfile is the usual cause. |
+| A run fails with `working tree is not clean` | Something changed a tracked file before the bot started. Run `git status` in that checkout. |
 
 **Accepted risk:** the checks run model-written code with no tokens in its environment, but as the
 same OS user as the bot, so it could read the parent's `/proc/<pid>/environ`.
