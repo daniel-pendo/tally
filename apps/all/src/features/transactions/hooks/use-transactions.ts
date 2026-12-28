@@ -54,6 +54,13 @@ export interface UseTransactionsReturn {
   reload: () => Promise<void>;
 }
 
+export function sortTransactions(transactions: Transaction[]): Transaction[] {
+  return [...transactions].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0;
+  });
+}
+
 export function useTransactions(workspaceId: string): UseTransactionsReturn {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -66,7 +73,7 @@ export function useTransactions(workspaceId: string): UseTransactionsReturn {
         getTransactionsByWorkspaceId(workspaceId),
         getCategoriesByWorkspaceId(workspaceId),
       ]);
-      setTransactions(txs);
+      setTransactions(sortTransactions(txs));
       setCategories(cats);
     } finally {
       setIsLoading(false);
