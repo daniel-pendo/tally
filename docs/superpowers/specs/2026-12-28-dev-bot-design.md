@@ -28,8 +28,11 @@ scripted PR streams.
 - Staged human-type review cycles on env PRs: comment, request-changes → fixup commit →
   approve → merge; a second reviewer is enabled by setting one more secret.
 - Novus's own merged PRs to `apps/<env>/` are ported back to `app/`.
-- One AI spend: implementation happens once in `app/`; replication and choreography are
-  scripted with no model calls.
+- The usage bot evolves with the app: a feature PR also updates `bot/` and
+  `docs/ui-map.md` so the usage bot drives the new UI, and the next hourly run exercises
+  it — no feature ships as a dead feature in analytics.
+- One AI spend: implementation happens once in `app/` (+ `bot/`); replication and
+  choreography are scripted with no model calls.
 
 ## Non-goals
 
@@ -41,8 +44,8 @@ scripted PR streams.
 ## Anti-goals
 
 - Never hand-edit `apps/*/`; only `node scripts/materialize.mjs` output is committed.
-- Never land a change that breaks `bot/selftest.ts` or renames visible text / accessible
-  roles the usage bot selects on.
+- Never land a change that breaks `bot/selftest.ts`, renames visible text / accessible
+  roles the usage bot selects on, or adds UI the bot never drives.
 - No state files in the repo: all progress is derived from GitHub, Linear and git.
 
 ## Constraints
@@ -106,9 +109,11 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 - ~1,000 issues: 250 features, 750 fixes. Fields: `id` (`feat-0001`, `fix-0001`), `type`,
   `area` (transactions, budgets, insights, goals, settings, assistant, quick-add,
   workspace, auth, dashboard), `title`, `body` (problem, acceptance notes, size S/M/L).
-- Generation prompt constrains every issue to be usage-bot-safe: additive UI only, never
-  rename existing visible text or accessible roles, no new dependencies, stay inside
-  `app/`.
+- Generation prompt constrains every issue: additive UI only, never rename existing
+  visible text or accessible roles, no new dependencies. Every **feature** issue carries a
+  usage-bot-coverage acceptance note — the change must update `bot/` (an action or step in
+  the session flow) and `docs/ui-map.md` so the bot drives the new UI; a **fix** that
+  changes a selector or visible text must update the bot's selectors to match.
 - Cursor without state: count Linear issues labelled `dev-bot` (archived included) per
   type label → that count is the next index in the ordered backlog.
 
@@ -119,14 +124,18 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 3. For each issue in order: create the ticket (In Progress); cut branch
    `dev-bot/<id>-<slug>` from the previous issue's branch (stacked; first from `main`);
    run the agent loop; run the checks; regenerate `apps/all/` with materialize and commit
-   `app/` + `apps/all/` as dev-a (`feat(area): …` / `fix(area): …`); push; open a PR as
-   dev-a with base = previous branch, labels `dev-bot` + `canonical`, body carrying
-   `TAL-<n>` and a test plan; move the ticket to In Review and comment the PR link.
+   `app/`, `bot/`, `docs/ui-map.md` (when touched) and `apps/all/` as dev-a
+   (`feat(area): …` / `fix(area): …`); push; open a PR as dev-a with base = previous
+   branch, labels `dev-bot` + `canonical`, body carrying `TAL-<n>` and a test plan; move
+   the ticket to In Review and comment the PR link.
 4. An issue that fails (turn cap, unfixable checks, timeout) → ticket Canceled, branch
    deleted, continue with the next.
 5. Start of run: reconcile orphans — any Linear issue labelled `dev-bot` still In Progress
    with no linked PR and older than 2 hours is Canceled (the crash consumed that backlog
    issue; the cursor moves past it).
+6. Start of run: retention — archive any issue in the team that is Done and completed more
+   than `DONE_RETENTION_DAYS` (7) ago, keeping the workspace to roughly the last week of
+   activity and well under the free plan's 250 live issues.
 
 ### Agent loop (`lib/agent.ts`)
 
@@ -136,12 +145,16 @@ Workflows: `.github/workflows/ci.yml`, `dev-bot-daily.yml`, `dev-bot-tick.yml`,
 - The model replies with one JSON object:
   `{"op":"list"}` · `{"op":"read","path"}` · `{"op":"write","path","content"}` ·
   `{"op":"delete","path"}` · `{"op":"check"}` · `{"op":"done","summary"}`.
-- Writes are confined to `app/`; `app/package.json`, `app/package-lock.json` and anything
-  under `apps/`, `bot/` or `docs/` are rejected with an error result the model sees.
-- `check` runs `npm test`, `npm run build` then `npm run lint` in `app/` — the same three
-  commands CI requires — and returns the tail of the output. `done` runs the checks once;
-  failures come back as the next turn's result. The loop ends on a green `done`, or at the
-  turn cap (feature 30, fix 20) or a wall-clock cap.
+- Writes are confined to `app/`, `bot/` and `docs/ui-map.md`; `app/package.json`,
+  `app/package-lock.json`, `bot/package.json`, `bot/package-lock.json`, anything under
+  `apps/`, `.github/` or other `docs/` paths are rejected with an error result the model
+  sees. The system prompt carries the `CLAUDE.md` rule that any `app/src` change must be
+  checked against the bot, and feature issues must add bot coverage.
+- `check` runs the whole CI suite — app (`npm test`, `npm run build`, `npm run lint`),
+  scripts (`node --test scripts/*.test.mjs`), bot (`npm run typecheck`, `npm run selftest`)
+  and dev-bot (`npm run typecheck`, `npm test`) — and returns the tail of the output.
+  `done` runs the checks once; failures come back as the next turn's result. The loop ends
+  on a green `done`, or at the turn cap (feature 30, fix 20) or a wall-clock cap.
 - A fixup turn reuses the loop seeded with the review comment; its commit subject is fixed
   to `fix: address review feedback` so the commit can be found later without state.
 
@@ -200,9 +213,10 @@ An env PR is a **sync**: it always generates `apps/<env>/` from the current `mai
   required checks are green (review-a token).
 - A closed-unmerged env PR blocks nothing: the next tick sees the env out of sync and opens
   a fresh sync PR.
-- Ticket Done rule, stateless: a ticket moves to Done (and is archived) once its canonical
-  PR is merged **and** every configured env's `apps/<env>/` on `main` matches
-  `materialize(main's app/)`; the tick then comments the env PR links.
+- Ticket Done rule, stateless: a ticket moves to Done once its canonical PR is merged
+  **and** every configured env's `apps/<env>/` on `main` matches `materialize(main's
+  app/)`; the tick then comments the env PR links. Done tickets stay visible for
+  `DONE_RETENTION_DAYS` (7) days and are archived by the daily run's retention step.
 
 ### Port-back (`port-back.yml` → `portback.ts`)
 
@@ -263,8 +277,13 @@ An env PR is a **sync**: it always generates `apps/<env>/` from the current `mai
 - Ticket Done is derived from the invariant "every env folder matches materialize(app) on
   main", not from per-PR bookkeeping; orphaned In Progress tickets are canceled at the
   start of the next daily run.
-- The dev-bot never edits `bot/` or `docs/`; new UI is additive and not driven by the
-  usage bot — existing flows are protected by `bot/selftest.ts` and CI.
+- The usage bot evolves with the app: each feature PR updates `bot/` and `docs/ui-map.md`
+  in the same AI pass, so the bot drives the new UI on the next hourly run (no separate
+  daily bot-sync job, no drift window). Existing flows stay protected by
+  `bot/selftest.ts`; a bot action that fails at runtime shows up in the next usage-bot run.
+- Linear retention is a daily step (not a separate monthly cron): Done issues older than 7
+  days are archived, so the team always shows the last week of activity and stays far
+  under 250 live issues.
 - Port-back skips `index.html` and non-`app/` paths, and commits `app/` + the source env
   folder + `apps/all/`.
 
