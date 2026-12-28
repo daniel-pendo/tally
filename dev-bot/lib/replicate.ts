@@ -2,8 +2,8 @@ import { cp, copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 
-/** A folder's files, UTF-8 decoded, keyed by posix path relative to the folder. */
-export type FileMap = Record<string, string>;
+/** A folder's files as raw bytes, keyed by posix path relative to the folder. */
+export type FileMap = Record<string, Buffer>;
 
 const EXCLUDED = new Set(["node_modules", "dist"]);
 
@@ -20,7 +20,7 @@ async function readFolder(dir: string): Promise<FileMap> {
     const path = join(entry.parentPath, entry.name);
     const parts = relative(dir, path).split(sep);
     if (parts.some((part) => EXCLUDED.has(part))) continue;
-    files[parts.join("/")] = await readFile(path, "utf8");
+    files[parts.join("/")] = await readFile(path);
   }
   return files;
 }
@@ -46,7 +46,7 @@ export function diffFolders(current: FileMap, next: FileMap): { changed: string[
   const before = Object.keys(current).sort();
   const after = Object.keys(next).sort();
   return {
-    changed: after.filter((path) => Object.hasOwn(current, path) && current[path] !== next[path]),
+    changed: after.filter((path) => Object.hasOwn(current, path) && !current[path].equals(next[path])),
     added: after.filter((path) => !Object.hasOwn(current, path)),
     removed: before.filter((path) => !Object.hasOwn(next, path)),
   };
