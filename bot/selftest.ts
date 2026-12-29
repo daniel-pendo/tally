@@ -1266,10 +1266,11 @@ check("Pendo ids: returning sessions must match the seed, new visitors only need
 
 const DEV_HOST = "pendo-dev.pendo-dev.com";
 const IONCHEF_HOST = "pendo-ionchef.pendo-dev.com";
+const MANGO_HOST = "pendo-mango.pendo-dev.com";
 const BOTH_HOSTS = [DEV_HOST, IONCHEF_HOST];
 
-check("the bot expects beacons from the dev and ionchef hosts by default", () => {
-  if (process.env.BOT_PENDO_HOSTS === undefined) assert.deepStrictEqual(PENDO_EXPECTED_HOSTS, BOTH_HOSTS);
+check("the bot expects beacons from the dev, ionchef and mango hosts by default", () => {
+  if (process.env.BOT_PENDO_HOSTS === undefined) assert.deepStrictEqual(PENDO_EXPECTED_HOSTS, [...BOTH_HOSTS, MANGO_HOST]);
 });
 
 check("a beacon to the ionchef data host is counted", () => {

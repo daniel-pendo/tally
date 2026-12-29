@@ -4,10 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "pendo build create --manifest=.pendo-build/dev-manifest.json --output=src/pendo-build.js --repository=https://github.com/daniel-pendo/tally && vite",
-    "build": "npm run pendo:build:create && tsc -b && vite build && npm run pendo:build:register",
-    "pendo:build:create": "pendo build create --manifest=.pendo-build/manifest.json --output=src/pendo-build.js --repository=https://github.com/daniel-pendo/tally",
-    "pendo:build:register": "pendo build register --manifest=.pendo-build/manifest.json --apiKey=aa8653e8-855b-4686-b607-496e9f163aad --env=io --endpoint=https://data.pendo-mango.pendo-dev.com",
+    "dev": "vite",
+    "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run"
@@ -17,6 +15,7 @@
     "@ai-sdk/react": "^4.0.139",
     "@fontsource-variable/instrument-sans": "^5.2.8",
     "@hookform/resolvers": "^5.4.0",
+    "@pendo/web-sdk": "2.355.1",
     "ai": "^7.0.136",
     "boring-avatars": "^2.0.4",
     "class-variance-authority": "^0.7.1",
@@ -41,7 +40,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@pendo/web-sdk": "https://registry.npmjs.org/@pendo/web-sdk/-/web-sdk-2.355.1.tgz",
     "@tailwindcss/vite": "^4.3.0",
     "@types/node": "^24.12.3",
     "@types/react": "^19.2.14",

@@ -11,7 +11,7 @@ interface PendoOptions {
 }
 
 interface PendoSDK {
-  initialize(options: PendoOptions & { buildId?: string }): void;
+  initialize(options: PendoOptions): void;
   identify(options: PendoOptions): void;
   updateOptions(options: PendoOptions): void;
   clearSession(): void;
