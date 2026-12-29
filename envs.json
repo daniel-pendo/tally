@@ -15,6 +15,14 @@
       "dataHost": "",
       "contentHost": "",
       "agentId": "JxPWW_etis3nyxKdrDsXOuGLhz4"
+    },
+    "scrum-mango": {
+      "apiKey": "<set-me>",
+      "cdnHost": "cdn.pendo-mango.pendo-dev.com",
+      "region": "io",
+      "dataHost": "",
+      "contentHost": "",
+      "agentId": ""
     }
   }
 }
