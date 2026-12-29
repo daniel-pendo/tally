@@ -34,6 +34,7 @@ Two rules:
 |---|---|---|---|
 | `dev` | `apps/dev/` | `novus-by-pendo-dev` | `pendo-dev.pendo-dev.com` |
 | `scrum-ionchef` | `apps/scrum-ionchef/` | `novus-by-pendo-ionchef` | `pendo-ionchef.pendo-dev.com` |
+| `scrum-mango` | `apps/scrum-mango/` | `novus-by-pendo-mango` | `pendo-mango.pendo-dev.com` |
 
 `envs.json` ships with every env's `apiKey` as `<set-me>`, and an unset env is generated as a
 keyless `apps/<env>/` — the folder exists, with no Pendo snippet. So the first connect is a normal
@@ -81,7 +82,10 @@ gh variable set BOT_PENDO_HOSTS --repo daniel-pendo/tally \
   --body "pendo-dev.pendo-dev.com"
 ```
 
-Once `scrum-ionchef` is configured too, append `,pendo-ionchef.pendo-dev.com`.
+Append each further configured env's host, comma-separated — today that is
+`,pendo-ionchef.pendo-dev.com` and, once `scrum-mango` has its key,
+`,pendo-mango.pendo-dev.com`. The default in `bot/config.ts`
+(`PENDO_EXPECTED_HOSTS`) carries the same list for local runs.
 
 ### 3. Confirm the self-overwrite no-op
 
