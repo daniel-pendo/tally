@@ -83,9 +83,9 @@ gh variable set BOT_PENDO_HOSTS --repo daniel-pendo/tally \
 ```
 
 Append each further configured env's host, comma-separated — today that is
-`,pendo-ionchef.pendo-dev.com` and, once `scrum-mango` has its key,
-`,pendo-mango.pendo-dev.com`. The default in `bot/config.ts`
-(`PENDO_EXPECTED_HOSTS`) carries the same list for local runs.
+`,pendo-ionchef.pendo-dev.com` and `,pendo-mango.pendo-dev.com`. The default
+in `bot/config.ts` (`PENDO_EXPECTED_HOSTS`) carries the same list for local
+runs.
 
 ### 3. Confirm the self-overwrite no-op
 

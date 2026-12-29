@@ -462,7 +462,7 @@ export const SCREENSHOT_TIMEOUT_MS = 15000;
 export const PENDO_READY_TIMEOUT_MS = 15000;
 
 /** Hosts that should each receive a session's beacons, one per env the app sends to; BOT_PENDO_HOSTS overrides. */
-export const PENDO_EXPECTED_HOSTS: string[] = (process.env.BOT_PENDO_HOSTS || "pendo-dev.pendo-dev.com,pendo-ionchef.pendo-dev.com")
+export const PENDO_EXPECTED_HOSTS: string[] = (process.env.BOT_PENDO_HOSTS || "pendo-dev.pendo-dev.com,pendo-ionchef.pendo-dev.com,pendo-mango.pendo-dev.com")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
