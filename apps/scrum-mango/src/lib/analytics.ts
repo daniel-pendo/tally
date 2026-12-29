@@ -61,7 +61,7 @@ export function updateOptions(user: User, workspace: Workspace | null): void {
 // Pendo drops agent events whose agentId is not the id of the agent in Pendo.
 // scripts/materialize.mjs fills this per env from envs.json (`agentId`, empty
 // when unset); apps/all replaces it per agent at runtime.
-const ASSISTANT_AGENT_ID = "";
+const ASSISTANT_AGENT_ID = "99K96oRPlS6HtVwF1bW_RRhm9Q8";
 
 export interface AgentEventProps {
   conversationId: string;
