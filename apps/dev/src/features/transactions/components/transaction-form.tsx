@@ -73,6 +73,8 @@ export function TransactionForm({
       )?.categoryId ?? "";
 
   useEffect(() => {
+    // Nothing to sync against when no categories exist for this type.
+    if (filteredCategories.length === 0) return;
     const current = categoryId;
     const isValid = filteredCategories.some((c) => c.id === current);
     if (!isValid && current !== defaultCategoryId) setValue("categoryId", defaultCategoryId);
