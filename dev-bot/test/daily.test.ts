@@ -316,3 +316,37 @@ test("makeChat aborts a hung request with an error", async () => {
   await assert.rejects(makeChat("k", "fix", 20, hung)([]), /timeout/i);
   clearTimeout(keepAlive);
 });
+
+test("daily sums agent usage into the report and logs it per issue", async () => {
+  const calls: string[] = [];
+  const deps = fakeDeps({ calls, picked: { feature: 0, fix: 0 } });
+  const events: Array<[string, Record<string, unknown>]> = [];
+  const original = deps.agent;
+  deps.agent = async (opts) => ({
+    ...(await original(opts)), turns: 3, usage: { promptTokens: 100, completionTokens: 10, costUsd: 0.01 },
+  });
+  deps.log = (event, fields) => events.push([event, fields]);
+  const report = await runDaily(deps, { dryRun: false });
+  assert.equal(report.opened.length, 4);
+  assert.deepEqual(report.usage, { promptTokens: 400, completionTokens: 40, costUsd: 0.04 });
+  const usage = events.filter(([event]) => event === "usage");
+  assert.equal(usage.length, 4);
+  assert.equal(usage[0]![1].id, "feat-0001");
+});
+
+test("makeChat asks for a JSON object and prices the reply's usage", async () => {
+  let body: Record<string, unknown> = {};
+  const chat = makeChat("k", "fix", 1000, (async (_url: string | URL | Request, init?: RequestInit) => {
+    body = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"op":"list"}' }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1000, completion_tokens: 100 },
+    }), { status: 200 });
+  }) as typeof fetch);
+  const reply = await chat([{ role: "user", content: "hi" }]);
+  assert.deepEqual(body.response_format, { type: "json_object" });
+  assert.equal(reply.content, '{"op":"list"}');
+  // glm-5p3-flash standard: 1000 * 0.15 + 100 * 0.50, per million.
+  assert.equal(reply.usage?.promptTokens, 1000);
+  assert.ok(Math.abs((reply.usage?.costUsd ?? 0) - (1000 * 0.15 + 100 * 0.50) / 1e6) < 1e-12);
+});

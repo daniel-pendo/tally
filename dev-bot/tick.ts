@@ -204,6 +204,7 @@ export async function runTick(deps: TickDeps, { dryRun }: { dryRun: boolean }): 
           issue: { id, title: pr.title, body: pr.body }, mode: "fixup", reviewComment: comment,
           maxTurns: LIMITS.fixupTurns, maxMinutes: LIMITS.issueMinutes,
         });
+        if (result.usage) log("usage", { pr: pr.number, mode: "fixup", turns: result.turns, ...result.usage });
         if (!result.ok) throw new Error(`${result.reason}: ${result.detail}`);
         const changed = await git.changedFiles();
         const allowed = changed.filter(isAllowedWrite);

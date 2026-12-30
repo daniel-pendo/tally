@@ -7,8 +7,10 @@ import {
   AUTHOR_EMAIL, AUTHOR_NAME, DONE_RETENTION_DAYS, EFFORT, LABELS, LIMITS, MODELS, REPO,
 } from "./config.ts";
 import { pickNext, validateBacklog, type BacklogIssue } from "./backlog/schema.ts";
-import { CHECK_COMMANDS, isAllowedWrite, runAgent, type AgentOptions, type AgentResult } from "./lib/agent.ts";
-import { chatDetailed, type ChatMessage, type Env } from "./lib/fireworks.ts";
+import {
+  CHECK_COMMANDS, isAllowedWrite, runAgent, type AgentChatReply, type AgentOptions, type AgentResult, type AgentUsage,
+} from "./lib/agent.ts";
+import { chatDetailed, costUsd, type ChatMessage, type Env } from "./lib/fireworks.ts";
 import { makeGit, type Git } from "./lib/git.ts";
 import { makeGithub, type GithubClient } from "./lib/github.ts";
 import { dueForArchive, makeLinear, pickedCounts, type LinearClient, type LinearIssue } from "./lib/linear.ts";
@@ -30,6 +32,8 @@ export interface DailyDeps {
 export interface DailyReport {
   picked: string[]; opened: number[]; canceled: string[];
   archived: number; failed: Array<{ id: string; reason: string }>;
+  /** Tokens and estimated USD across every agent run in this invocation. */
+  usage: AgentUsage;
 }
 
 export function branchName(issue: BacklogIssue): string {
@@ -128,7 +132,7 @@ async function closeStrayPr(deps: DailyDeps, branch: string): Promise<void> {
 
 export async function runDaily(deps: DailyDeps, { dryRun }: { dryRun: boolean }): Promise<DailyReport> {
   const { linear, github, git, log } = deps;
-  const report: DailyReport = { picked: [], opened: [], canceled: [], archived: 0, failed: [] };
+  const report: DailyReport = { picked: [], opened: [], canceled: [], archived: 0, failed: [], usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 } };
   // The run discards uncommitted changes between issues, which must never be someone's work.
   if (!dryRun && (await git.changedFiles()).length) throw new Error("working tree is not clean");
 
@@ -187,6 +191,13 @@ export async function runDaily(deps: DailyDeps, { dryRun }: { dryRun: boolean })
         maxMinutes: LIMITS.issueMinutes,
         requireBotCoverage: issue.type === "feature",
       });
+      if (result.usage) {
+        const { usage } = report;
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        usage.costUsd = usage.costUsd === null || result.usage.costUsd === null ? null : usage.costUsd + result.usage.costUsd;
+        log("usage", { id: issue.id, turns: result.turns, ...result.usage });
+      }
       if (!result.ok) throw new Error(`${result.reason}: ${result.detail}`);
       const commit = commitMessage(issue, ticket.identifier);
       await commitChange(deps, commit);
@@ -272,8 +283,24 @@ export function makeChat(
 ) {
   // The signal covers reading the body too.
   const timed: typeof fetch = (url, init) => fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-  return (messages: ChatMessage[]) =>
-    chatDetailed(apiKey, { model: MODELS[type], effort: EFFORT[type], maxTokens: LIMITS.maxTokens, messages }, timed);
+  const model = MODELS[type];
+  return async (messages: ChatMessage[]): Promise<AgentChatReply> => {
+    const reply = await chatDetailed(
+      apiKey, { model, effort: EFFORT[type], maxTokens: LIMITS.maxTokens, messages, json: true }, timed,
+    );
+    const usage = reply.usage;
+    return {
+      content: reply.content,
+      finishReason: reply.finishReason,
+      ...(usage && {
+        usage: {
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          costUsd: costUsd(model, usage),
+        },
+      }),
+    };
+  };
 }
 
 export function requireEnv(name: string): string {

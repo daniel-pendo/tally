@@ -13,13 +13,23 @@ export const LABELS = {
   bot: "dev-bot", feature: "feature", fix: "fix", canonical: "canonical",
   portback: "port-back", backlog: "backlog",
 } as const;
+// GLM 5.3 Flash for both: the same $0.15/$0.50 per M as the fix model, ~9x cheaper than GLM 5.3
+// ($1.40/$4.40). Point DEV_BOT_MODEL_FEATURE at a bigger model if features start failing checks.
 export const MODELS = {
-  feature: env("DEV_BOT_MODEL_FEATURE", "accounts/fireworks/models/glm-5p3"),
+  feature: env("DEV_BOT_MODEL_FEATURE", "accounts/fireworks/models/glm-5p3-flash"),
   fix: env("DEV_BOT_MODEL_FIX", "accounts/fireworks/models/glm-5p3-flash"),
 } as const;
 export const EFFORT = { feature: "medium", fix: "low" } as const;
+// USD per million tokens, standard tier, from https://fireworks.ai/pricing (2026-12-30).
+// A model missing here still logs its token counts; costUsd is then null.
+export const PRICES: Record<string, { input: number; output: number; cachedInput: number }> = {
+  "accounts/fireworks/models/glm-5p3": { input: 1.40, output: 4.40, cachedInput: 0.26 },
+  "accounts/fireworks/models/glm-5p3-flash": { input: 0.15, output: 0.50, cachedInput: 0.03 },
+};
 export const LIMITS = {
-  featureTurns: 40, fixTurns: 20, fixupTurns: 12, issueMinutes: 10,
+  featureTurns: 60, fixTurns: 30, fixupTurns: 12, issueMinutes: 10,
+  // Consecutive replies that are not a valid op before the run gives up instead of burning turns.
+  maxInvalidReplies: 3,
   fixupAttempts: 2, orphanHours: 2, maxTokens: 16384, readChars: 40_000, outputChars: 4_000,
 } as const;
 export const DELAYS = {
