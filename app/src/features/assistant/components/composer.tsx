@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ASSISTANT_LIMITS } from "../contract/limits";
@@ -16,15 +16,23 @@ export function Composer() {
   }
   const trimmed = text.trim();
   const sendDisabled = composerDisabled || busy || !ready || trimmed.length === 0;
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (!busy) inFlightRef.current = false;
+  }, [busy]);
 
   function submit() {
+    if (inFlightRef.current) return;
     if (sendDisabled) return;
+    inFlightRef.current = true;
     setText("");
     send(trimmed);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey) return;
+    if (inFlightRef.current) return;
     if (event.nativeEvent.isComposing || event.keyCode === IME_PROCESS_KEY) return;
     event.preventDefault();
     submit();
