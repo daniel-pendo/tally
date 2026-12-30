@@ -337,6 +337,11 @@ export const WORKSPACE_LOCALE_CHANGE_RATE = 0.25;
 
 /** Chance the command palette is opened with Ctrl+K rather than the header button. */
 export const QUICK_ADD_SHORTCUT_RATE = 0.5;
+
+// --- Dashboard comparison toggle ---------------------------------------------
+
+/** Chance a dashboard visit also flips the "Compare with last month" switch on the category breakdown. */
+export const DASHBOARD_COMPARE_RATE = 0.3;
 /** How long the command palette gets to lazily load the workspace's categories and render its chips. Shorter than DIALOG_TIMEOUT_MS on purpose: a palette with genuinely no matching category should fail fast and say so, not sit out a full dialog timeout. */
 export const QUICK_ADD_CHIPS_TIMEOUT_MS = 5000;
 

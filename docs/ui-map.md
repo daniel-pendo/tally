@@ -137,6 +137,8 @@ Composed of `InsightsStrip`, `SummaryCards`, `SpendingByCategoryChart`, `Monthly
 | "View all" | `<Link to="/transactions">` | Text "View all" (in `RecentTransactions` header) | Always rendered once loaded |
 | "Manage" | `<Link to="/settings">` | Text "Manage" (in `BudgetOverview` header) | Only rendered if `rows.length > 0`, i.e. at least one budget configured |
 | Summary cards, category donut, trend bar chart, recent-transaction rows | non-interactive display | — | Charts are `recharts` SVG; tooltips are hover-only |
+| "Compare with last month" | Radix `<Switch>` | `id="compare-last-month"`, `aria-label="Compare with last month"` (label text is a `<label htmlFor>` next to it) | In the `SpendingByCategoryChart` header strip, below the "Spending by Category" heading. Off by default. |
+| Delta column | non-interactive display | `[data-slot="category-delta"]` per legend row | Only rendered while the switch is on. One per category legend row: a percentage (`+12%` / `-8%`) vs the same category's spend last month, or `—` when last month had none. |
 
 No inline edit/delete affordances on the dashboard itself.
 
