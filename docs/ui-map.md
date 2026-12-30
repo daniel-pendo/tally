@@ -233,7 +233,8 @@ contributionSchema = {
 - Per `GoalCard` (**not unique**, scope by the card containing the goal's name):
   - Edit icon button — `sr-only` text **"Edit goal"**.
   - Delete icon button — `sr-only` text **"Delete goal"**.
-  - **"Add money"** button — opens `ContributionFormDialog` for that goal.
+  - **"Add money"** button — opens `ContributionFormDialog` for that goal. **Disabled when the goal is fully funded** (progress at 100%, "Goal reached" shown); text and role are unchanged.
+  - Contributions are **clamped to the remaining amount**: a contribution larger than `targetAmount - saved` is saved as exactly the remaining amount, so saved never exceeds the target and progress never exceeds 100%.
 
 ### `GoalFormDialog` (`components/goal-form.tsx`)
 - Title: **"New Goal"** (add) / **"Edit Goal"** (edit).
