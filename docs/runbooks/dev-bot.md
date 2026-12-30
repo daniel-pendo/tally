@@ -76,7 +76,7 @@ A dry run does **not** call Fireworks. Check both model ids with one call each, 
 as the secret:
 
 ```bash
-for model in glm-5p3:medium glm-5p3-flash:low; do
+for model in glm-5p3-flash:medium glm-5p3-flash:low; do
   curl -sS -o /dev/null -w "${model%:*} %{http_code}\n" https://api.fireworks.ai/inference/v1/chat/completions \
     -H "Authorization: Bearer $FIREWORKS_API_KEY" -H "Content-Type: application/json" \
     -d "{\"model\":\"accounts/fireworks/models/${model%:*}\",\"reasoning_effort\":\"${model#*:}\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
@@ -89,6 +89,21 @@ On a 404, point the repo variable at a model that exists:
 gh variable set DEV_BOT_MODEL_FEATURE --body accounts/fireworks/models/<id>
 gh variable set DEV_BOT_MODEL_FIX --body accounts/fireworks/models/<id>
 ```
+
+Both jobs default to **GLM 5.3 Flash** (`$0.15/$0.50` per million tokens; GLM 5.3 is `$1.40/$4.40`).
+If features start failing checks, set `DEV_BOT_MODEL_FEATURE` to a stronger model.
+
+### Cost
+
+Every Fireworks reply carries `usage`; the agent sums it per issue and the run logs it:
+
+```json
+{"event":"usage","id":"fix-0004","turns":7,"promptTokens":120000,"completionTokens":8000,"costUsd":0.022}
+```
+
+Daily adds a `usage` total to its report (`promptTokens`, `completionTokens`, `costUsd`); tick logs
+one `usage` line per fixup. Rates live in `PRICES` in `dev-bot/config.ts` — update them if the
+model changes or Fireworks reprices. A model with no entry still logs tokens, with `costUsd: null`.
 
 Then run *Dev Bot Daily* dry, which checks the Linear key and prints the four issues it would pick:
 

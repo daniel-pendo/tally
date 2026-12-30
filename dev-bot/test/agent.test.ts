@@ -282,3 +282,47 @@ test("runAgent stops at the time cap", async () => {
   assert.equal(res.ok === false && res.reason, "time-cap");
   assert.equal(res.turns, 1);
 });
+
+test("runAgent gives up after three invalid replies in a row instead of burning turns", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-"));
+  let turns = 0;
+  const res = await runAgent({
+    root,
+    chat: async () => { turns++; return { content: "not json" }; },
+    run: async () => ({ code: 0, output: "ok" }),
+  }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 30, maxMinutes: 5 });
+  assert.equal(res.ok, false);
+  assert.equal(res.ok === false && res.reason, "invalid-ops");
+  assert.equal(turns, LIMITS.maxInvalidReplies);
+  assert.match(res.ok === false ? res.detail : "", /Invalid reply/);
+});
+
+test("a valid op resets the invalid-reply streak", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-"));
+  const replies = ["nope", "nope", '{"op":"list"}', "nope", "nope", '{"op":"done","summary":"s"}'];
+  const res = await runAgent({
+    root,
+    chat: async () => ({ content: replies.shift()! }),
+    run: async () => ({ code: 0, output: "ok" }),
+  }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 10, maxMinutes: 5 });
+  assert.equal(res.ok, true);
+});
+
+test("runAgent sums token usage and cost over every turn, including on failure", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-"));
+  const usage = { promptTokens: 100, completionTokens: 20, costUsd: 0.001 };
+  const ok = await runAgent({
+    root,
+    chat: async () => ({ content: '{"op":"list"}', usage }),
+    run: async () => ({ code: 0, output: "ok" }),
+  }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 2, maxMinutes: 5 });
+  assert.deepEqual(ok.usage, { promptTokens: 200, completionTokens: 40, costUsd: 0.002 });
+
+  const failed = await runAgent({
+    root,
+    chat: async () => ({ content: '{"op":"list"}', usage: { promptTokens: 10, completionTokens: 1, costUsd: null } }),
+    run: async () => ({ code: 0, output: "ok" }),
+  }, { issue: { id: "fix-0001", title: "t", body: "b" }, mode: "implement", maxTurns: 1, maxMinutes: 5 });
+  assert.equal(failed.ok, false);
+  assert.deepEqual(failed.usage, { promptTokens: 10, completionTokens: 1, costUsd: null });
+});

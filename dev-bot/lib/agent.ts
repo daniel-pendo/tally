@@ -9,7 +9,8 @@ export type AgentOp =
   | { op: "write"; path: string; content: string }
   | { op: "delete"; path: string } | { op: "check" } | { op: "done"; summary: string };
 
-export interface AgentChatReply { content: string; finishReason?: string | null; }
+export interface AgentUsage { promptTokens: number; completionTokens: number; costUsd: number | null; }
+export interface AgentChatReply { content: string; finishReason?: string | null; usage?: AgentUsage; }
 
 export interface AgentDeps {
   root: string;
@@ -28,9 +29,10 @@ export interface AgentOptions {
   requireBotCoverage?: boolean;
 }
 
-export type AgentResult =
+export type AgentResult = (
   | { ok: true; summary: string; turns: number }
-  | { ok: false; reason: "turn-cap" | "time-cap" | "invalid-ops" | "check-failed"; turns: number; detail: string };
+  | { ok: false; reason: "turn-cap" | "time-cap" | "invalid-ops" | "check-failed"; turns: number; detail: string }
+) & { usage?: AgentUsage };
 
 export const CHECK_COMMANDS = [
   { cmd: "npm test", cwd: "app" },
@@ -237,35 +239,52 @@ export async function runAgent(deps: AgentDeps, opts: AgentOptions): Promise<Age
   ];
   const touched = new Set<string>();
   let turns = 0;
+  let invalidReplies = 0;
   let detail = "";
   let lastReply = "";
-  const failure = (reason: "turn-cap" | "time-cap"): AgentResult => ({
-    ok: false, reason, turns, detail: `${detail} Last reply: ${lastReply.slice(-300).replace(/\s+/g, " ")}`,
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let costUsd = 0;
+  let priced = true;
+  const usage = (): AgentUsage => ({ promptTokens, completionTokens, costUsd: priced ? costUsd : null });
+  const failure = (reason: "turn-cap" | "time-cap" | "invalid-ops"): AgentResult => ({
+    ok: false, reason, turns, detail: `${detail} Last reply: ${lastReply.slice(-300).replace(/\s+/g, " ")}`, usage: usage(),
   });
   while (turns < opts.maxTurns) {
     if (now().getTime() - start > opts.maxMinutes * 60_000) return failure("time-cap");
     const reply = await deps.chat(messages);
+    if (reply.usage) {
+      promptTokens += reply.usage.promptTokens;
+      completionTokens += reply.usage.completionTokens;
+      if (reply.usage.costUsd === null) priced = false;
+      else costUsd += reply.usage.costUsd;
+    }
     turns++;
     lastReply = reply.content;
     const parsed = parseOp(reply.content);
     if (!parsed.ok) {
+      invalidReplies++;
       detail = reply.finishReason === "length"
         ? "Your reply was cut off at the output limit (finish_reason=length). Reply with a smaller JSON op: split a big change into several edit ops, each with under ~2000 characters of new text."
-        : `Invalid reply: ${parsed.error}. Reply with one JSON object.`;
-    } else if (parsed.op.op === "done") {
-      const missing = opts.requireBotCoverage ? missingCoverage(touched) : [];
-      if (missing.length) {
-        detail = `Error: done rejected: this change needs usage-bot coverage. Still to write or edit: ${missing.join(" and ")}.`;
-      } else {
-        const checks = await runChecks(deps);
-        if (checks.ok) return { ok: true, summary: parsed.op.summary, turns };
-        detail = `Checks failed:\n${checks.output}`;
-      }
+        : `Invalid reply: ${parsed.error}. Reply with one JSON object and nothing else, for example {"op":"list"}.`;
+      if (invalidReplies >= LIMITS.maxInvalidReplies) return failure("invalid-ops");
     } else {
-      try {
-        detail = await applyOp(deps, parsed.op, touched);
-      } catch (err) {
-        detail = `Error: ${(err as Error).message}`;
+      invalidReplies = 0;
+      if (parsed.op.op === "done") {
+        const missing = opts.requireBotCoverage ? missingCoverage(touched) : [];
+        if (missing.length) {
+          detail = `Error: done rejected: this change needs usage-bot coverage. Still to write or edit: ${missing.join(" and ")}.`;
+        } else {
+          const checks = await runChecks(deps);
+          if (checks.ok) return { ok: true, summary: parsed.op.summary, turns, usage: usage() };
+          detail = `Checks failed:\n${checks.output}`;
+        }
+      } else {
+        try {
+          detail = await applyOp(deps, parsed.op, touched);
+        } catch (err) {
+          detail = `Error: ${(err as Error).message}`;
+        }
       }
     }
     messages.push({ role: "assistant", content: reply.content }, { role: "user", content: detail });
