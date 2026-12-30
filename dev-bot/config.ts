@@ -27,7 +27,7 @@ export const PRICES: Record<string, { input: number; output: number; cachedInput
   "accounts/fireworks/models/glm-5p3-flash": { input: 0.15, output: 0.50, cachedInput: 0.03 },
 };
 export const LIMITS = {
-  featureTurns: 60, fixTurns: 30, fixupTurns: 12, issueMinutes: 10,
+  featureTurns: 60, fixTurns: 50, fixupTurns: 12, issueMinutes: 10,
   // Consecutive replies that are not a valid op before the run gives up instead of burning turns.
   maxInvalidReplies: 3,
   fixupAttempts: 2, orphanHours: 2, maxTokens: 16384, readChars: 40_000, outputChars: 4_000,
