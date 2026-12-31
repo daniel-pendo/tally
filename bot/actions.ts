@@ -59,6 +59,7 @@ import {
   WORKSPACE_LOCALE_CHANGE_RATE,
   QUICK_ADD_SHORTCUT_RATE,
   QUICK_ADD_CHIPS_TIMEOUT_MS,
+  DASHBOARD_COMPARE_RATE,
   INSIGHTS_DWELL_PAUSES_MIN,
   INSIGHTS_DWELL_PAUSES_MAX,
   INSIGHTS_SCROLL_RATE,
@@ -733,6 +734,9 @@ function filterCategoryTrigger(page: Page): Locator {
 async function runNavigateDashboard(page: Page, ctx: SessionCtx): Promise<void> {
   await navigateTo(page, "dashboard");
   await readPause(page, ctx); // the dashboard is a screen people actually read
+  // The comparison toggle is part of the dashboard's read flow, not its own
+  // action: a person glancing at the breakdown either flips it or doesn't.
+  if (ctx.rng.chance(DASHBOARD_COMPARE_RATE)) await tryCompareWithLastMonth(page, ctx);
   await think(page, ctx);
 }
 
@@ -1440,6 +1444,36 @@ async function runAskAssistant(page: Page, ctx: SessionCtx): Promise<void> {
  * why it pauses several times over rather than once, and scrolls (scrolling
  * is not clicking) so the dwell looks like reading rather than an idle tab.
  */
+/**
+ * Toggles the dashboard's "Compare with last month" switch and asserts the
+ * delta column appears for at least one category row. Called from
+ * `runNavigateDashboard` on a chance, so the comparison gets regular usage-bot
+ * coverage without a new entry in the action registry.
+ */
+async function tryCompareWithLastMonth(page: Page, ctx: SessionCtx): Promise<void> {
+  // The switch sits in its own strip above the category breakdown. A workspace
+  // with no expense data renders "No expense data yet." instead of any legend
+  // rows — there is nothing to compare, so the step is a documented skip.
+  const toggle = page.getByRole("switch", { name: "Compare with last month", exact: true });
+  if (!(await toggle.isVisible())) {
+    ctx.log("skipped:compareWithLastMonth (no category breakdown rendered)");
+    return;
+  }
+
+  await toggle.click();
+
+  // At least one category row must now show a delta cell. A "—" cell means
+  // last month had no spend in that category; the column appearing at all is
+  // what this step asserts.
+  const deltaCells = page.locator('[data-slot="category-delta"]');
+  await deltaCells.first().waitFor({ state: "visible", timeout: DIALOG_TIMEOUT_MS });
+  const count = await deltaCells.count();
+  if (count === 0) {
+    throw new Error("the delta column did not appear after enabling the comparison");
+  }
+  ctx.log(`compareWithLastMonth: delta column on ${count} category row(s)`);
+}
+
 async function runReadInsights(page: Page, ctx: SessionCtx): Promise<void> {
   await ensureRoute(page, "insights");
 
