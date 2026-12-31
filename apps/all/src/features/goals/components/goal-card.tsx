@@ -109,7 +109,14 @@ export function GoalCard({ goal, currency, locale, index, onContribute, onEdit, 
           )}
         </div>
 
-        <Button data-novus-id="goals-add-money-to-a-goal" size="sm" variant="outline" className="w-full" onClick={() => onContribute(goal)}>
+        <Button
+          data-novus-id="goals-add-money-to-a-goal"
+          size="sm"
+          variant="outline"
+          className="w-full"
+          disabled={projection.isComplete}
+          onClick={() => onContribute(goal)}
+        >
           <Plus data-icon="inline-start" />
           Add money
         </Button>
