@@ -155,10 +155,10 @@ No inline edit/delete affordances on the dashboard itself.
   description: string, min 1, max 100
   date: string, min 1           // yyyy-MM-dd, native <input type="date">
   isRecurring: boolean
-  notes: string, max 500        // no min — empty string is valid
+  notes: string, max 500        // no min — empty string is valid; whitespace-only input is trimmed to "" on save
 }
 ```
-Valid-input guidance: any `amount > 0` (form also sets native `min="0.01" step="0.01"`), `description` 1–100 chars, pick a `categoryId` matching the current type, `date` as `yyyy-MM-dd`.
+Valid-input guidance: any `amount > 0` (form also sets native `min="0.01" step="0.01"`), `description` 1–100 chars, pick a `categoryId` matching the current type, `date` as `yyyy-MM-dd`. A whitespace-only Notes value is treated as absent: it is trimmed to `""` before saving, and the transaction list renders no note chip for it.
 
 ### Filters bar (`components/transaction-filters.tsx`) — 5 elements, **plain React state, not RHF**
 
@@ -185,7 +185,7 @@ Valid-input guidance: any `amount > 0` (form also sets native `min="0.01" step="
   - **Date** — `<Input id="date" type="date">`.
   - **Category** — Radix `<Select id="category">`, placeholder "Select a category"; options = categories where `scope === type || scope === "both"`. In Add mode it is prefilled with the category of the workspace's most recently created transaction of the chosen type (by `createdAt`), so it shows the placeholder only when there is none.
   - **Recurring** — Radix `<Switch id="isRecurring">`, label "Recurring" — not RHF-registered. Use `.click()`, not `.check()`.
-  - **Notes** — `<Textarea id="notes">`, placeholder "Any additional details...", optional (max 500).
+  - **Notes** — `<Textarea id="notes">`, placeholder "Any additional details...", optional (max 500). Whitespace-only input is trimmed to `""` on save, so no empty note chip appears in the table.
   - **Cancel** button — closes without saving.
   - Submit — text **"Add transaction"** (Add) or **"Save changes"** (Edit).
 
