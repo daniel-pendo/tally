@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Cell, Pie, PieChart, Tooltip, ResponsiveContainer } from "recharts";
 import { BpBox } from "@/shared/components/bp-box";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { formatCurrency } from "@/lib/format";
 import type { CategorySpend } from "../hooks/use-dashboard-stats";
 
@@ -33,6 +35,8 @@ function CustomTooltip({ active, payload, currency, locale }: {
 }
 
 export function SpendingByCategoryChart({ data, currency, locale, isLoading }: SpendingByCategoryChartProps) {
+  const [compareWithLastMonth, setCompareWithLastMonth] = useState(false);
+
   if (isLoading) {
     return (
       <BpBox>
@@ -55,6 +59,21 @@ export function SpendingByCategoryChart({ data, currency, locale, isLoading }: S
           Spending by Category
         </span>
         <span className="font-mono text-[10px] text-muted-foreground/40">this month</span>
+      </div>
+
+      <div className="flex items-center justify-end gap-2 border-b border-border/40 px-5 py-2">
+        <Switch
+          id="compare-last-month"
+          checked={compareWithLastMonth}
+          onCheckedChange={setCompareWithLastMonth}
+          aria-label="Compare with last month"
+        />
+        <label
+          htmlFor="compare-last-month"
+          className="font-mono text-[10px] tracking-widest uppercase text-muted-foreground cursor-pointer select-none"
+        >
+          Compare with last month
+        </label>
       </div>
 
       <div className="p-5">
@@ -114,6 +133,22 @@ export function SpendingByCategoryChart({ data, currency, locale, isLoading }: S
                   <span className="font-mono text-[10px] font-medium tabular-nums shrink-0 text-foreground">
                     {formatCurrency(entry.amount, currency, locale)}
                   </span>
+                  {compareWithLastMonth && (
+                    <span
+                      data-slot="category-delta"
+                      className={`font-mono text-[10px] font-medium tabular-nums shrink-0 w-12 text-right ${
+                        entry.percentChange === null
+                          ? "text-muted-foreground/40"
+                          : entry.percentChange > 0
+                            ? "text-red-600"
+                            : "text-emerald-700"
+                      }`}
+                    >
+                      {entry.percentChange === null
+                        ? "—"
+                        : `${entry.percentChange > 0 ? "+" : ""}${Math.round(entry.percentChange)}%`}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>

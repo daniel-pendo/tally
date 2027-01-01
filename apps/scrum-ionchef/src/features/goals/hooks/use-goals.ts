@@ -75,10 +75,19 @@ export function useGoals(workspaceId: string): UseGoalsReturn {
 
   const contribute = useCallback(
     async (goalId: string, contribution: Omit<GoalContribution, "id">) => {
-      await addContribution(goalId, { ...contribution, id: crypto.randomUUID() });
+      const goal = (await getGoalsByWorkspaceId(workspaceId)).find((g) => g.id === goalId);
+      if (!goal) return;
+      const saved = goal.contributions.reduce((sum, c) => sum + c.amount, 0);
+      const remaining = Math.max(goal.targetAmount - saved, 0);
+      if (remaining <= 0) return;
+      await addContribution(goalId, {
+        ...contribution,
+        amount: Math.min(contribution.amount, remaining),
+        id: crypto.randomUUID(),
+      });
       await reload();
     },
-    [reload]
+    [reload, workspaceId]
   );
 
   return { goals, isLoading, addGoal, editGoal, removeGoal, contribute, reload };
