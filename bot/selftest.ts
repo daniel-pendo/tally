@@ -5,7 +5,8 @@
 // Run with `npm run selftest`.
 
 import assert from "node:assert";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -14,12 +15,14 @@ import {
   BASE_SESSIONS_PER_RUN,
   sessionsForRegion,
   makeRng,
-  NEW_VISITOR_ARCHETYPE,
   ASSISTANT_FOCUS_SHARE,
   ASSISTANT_PROMPT_MAX_CHARS,
   ASSISTANT_TURNS_PER_ACTION_MAX,
   ASSISTANT_TURNS_PER_RUN_MAX,
   ASSISTANT_TURNS_PER_SESSION_MAX,
+  COHORT_MAX_RETURNS_PER_RUN,
+  COHORT_RETENTION_DAYS,
+  COHORT_SIGNUPS_PER_DAY_PER_REGION,
   PENDO_EXPECTED_HOSTS,
   type Region,
   type Rng,
@@ -35,7 +38,25 @@ import {
   type SeedData,
 } from "./personas";
 import { planWorkspaceRename, runCapCutLine, takeRunTurn } from "./actions";
-import { checkPendo, comparePendoIds, formatAssistantBlock, formatBeaconLine, formatPendoBlock, formatPendoReading, isPendoBeacon, missingBeaconHosts } from "./run";
+import { buildPlan, checkPendo, comparePendoIds, formatAssistantBlock, formatBeaconLine, formatPendoBlock, formatPendoReading, isPendoBeacon, missingBeaconHosts } from "./run";
+import {
+  ageDays,
+  dueSignups,
+  hashUnit,
+  isDue,
+  pruneCohort,
+  readCohort,
+  returnProbability,
+  saveReturn,
+  signupPersona,
+  signupSlotId,
+  statePath,
+  todayOf,
+  writeSignup,
+  type SavedStorageState,
+  type SignupEntry,
+  type SignupMeta,
+} from "./cohort";
 import { buildIdentifyOptions } from "../app/src/lib/analytics";
 import {
   ARCHETYPE_STYLE,
@@ -366,7 +387,7 @@ check("planWorkspaceRename falls back to a persona-derived rename for a persona 
     displayName: "Aria Hall",
     accountId: "acct-new-visitor",
     region: "US",
-    archetype: NEW_VISITOR_ARCHETYPE,
+    archetype: "explorer",
   };
   assert.ok(
     !ACCOUNTS.some((account) => account.id === newVisitor.accountId),
@@ -1882,6 +1903,159 @@ check("one power and one casual persona see many wordings of one question, none 
       assert.ok(Math.max(...counts.values()) <= 75, `${label}: one template took ${Math.max(...counts.values())} of 300`);
     }
   }
+});
+
+
+// --- Returning sign-ups cohort -----------------------------------------------
+
+const COHORT_NOW = new Date("2026-12-30T14:00:00Z");
+
+function metaFor(signupId: string, overrides: Partial<SignupMeta> = {}): SignupMeta {
+  return {
+    signupId,
+    region: "IN",
+    archetype: "regular",
+    signupAt: "2026-12-27T10:00:00Z",
+    displayName: "Aria Hall",
+    username: "aria_hall12",
+    email: "aria_hall12@gmail.com",
+    visitorId: "user-1",
+    accountId: "ws-1",
+    workspaceName: "Aria's Finances",
+    lastSessionDate: "2026-12-27",
+    ...overrides,
+  };
+}
+
+const fakeState = (marker: string): SavedStorageState =>
+  ({ cookies: [], origins: [{ origin: "http://x", localStorage: [{ name: "m", value: marker }] }] }) as unknown as SavedStorageState;
+
+check("signupSlotId is signup-YYYYMMDD-HH-<region>-<n> and stable within the hour", () => {
+  assert.strictEqual(signupSlotId(COHORT_NOW, "IN", 0), "signup-20261230-14-IN-0");
+  assert.strictEqual(signupSlotId(new Date("2026-12-30T14:59:59Z"), "IN", 0), signupSlotId(COHORT_NOW, "IN", 0));
+  assert.notStrictEqual(signupSlotId(COHORT_NOW, "IN", 0), signupSlotId(new Date("2026-12-30T15:00:00Z"), "IN", 0));
+  assert.notStrictEqual(signupSlotId(COHORT_NOW, "IN", 0), signupSlotId(COHORT_NOW, "EU", 0));
+  assert.notStrictEqual(signupSlotId(COHORT_NOW, "IN", 0), signupSlotId(COHORT_NOW, "IN", 1));
+});
+
+check("signupPersona is deterministic from the signupId, with an archetype from the cohort mix", () => {
+  const a = signupPersona("signup-20261230-14-IN-0", "IN");
+  const b = signupPersona("signup-20261230-14-IN-0", "IN");
+  assert.deepStrictEqual(a, b);
+  assert.strictEqual(a.id, "signup-20261230-14-IN-0");
+  assert.ok(["power", "regular", "casual", "explorer", "churning"].includes(a.archetype));
+  const c = signupPersona("signup-20261230-14-IN-1", "IN");
+  assert.ok(a.username !== c.username || a.email !== c.email, "different slots must be different people");
+});
+
+check("returnProbability matches the curve at days 1, 7 and 30, and is 0 outside 1..45", () => {
+  assert.strictEqual(returnProbability(1), 0.5);
+  assert.ok(Math.abs(returnProbability(7) - 0.5 * 0.93 ** 6) < 1e-12);
+  assert.ok(Math.abs(returnProbability(30) - 0.5 * 0.93 ** 29) < 1e-12);
+  assert.strictEqual(returnProbability(0), 0);
+  assert.strictEqual(returnProbability(COHORT_RETENTION_DAYS + 1), 0);
+});
+
+check("isDue: never on day 0 or after 45 days, not twice on the same day, deterministic per (sign-up, date)", () => {
+  const fresh = metaFor("signup-fresh", { signupAt: "2026-12-30T09:00:00Z", lastSessionDate: "2026-12-30" });
+  assert.strictEqual(isDue(fresh, COHORT_NOW), false);
+  const old = metaFor("signup-old", { signupAt: "2026-11-01T09:00:00Z", lastSessionDate: "2026-11-01" });
+  assert.ok(ageDays(old, COHORT_NOW) > COHORT_RETENTION_DAYS);
+  assert.strictEqual(isDue(old, COHORT_NOW), false);
+
+  // Find an id that is due on COHORT_NOW's date, then check it twice and on the next day.
+  let dueId = "";
+  for (let i = 0; i < 1000 && dueId === ""; i++) {
+    if (hashUnit(`signup-due-${i}:2026-12-30`) < returnProbability(3)) dueId = `signup-due-${i}`;
+  }
+  assert.ok(dueId !== "", "expected some id to be due at day 3");
+  const meta = metaFor(dueId);
+  assert.strictEqual(isDue(meta, COHORT_NOW), true);
+  assert.strictEqual(isDue(meta, COHORT_NOW), true);
+  assert.strictEqual(isDue({ ...meta, lastSessionDate: todayOf(COHORT_NOW) }, COHORT_NOW), false);
+  const tomorrow = new Date("2026-12-31T14:00:00Z");
+  assert.strictEqual(isDue(meta, tomorrow), hashUnit(`${dueId}:2026-12-31`) < returnProbability(4));
+});
+
+check("cohort meta/state roundtrip, saveReturn, and pruning", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "cohort-"));
+  try {
+    const meta = metaFor("signup-20261230-14-IN-0", { signupAt: "2026-12-30T14:00:00Z", lastSessionDate: "2026-12-30" });
+    writeSignup(dir, meta, fakeState("day0"));
+    assert.ok(existsSync(statePath(dir, meta.signupId)));
+    const entries = readCohort(dir);
+    assert.strictEqual(entries.length, 1);
+    assert.deepStrictEqual(entries[0]!.meta, meta);
+    assert.strictEqual((JSON.parse(readFileSync(entries[0]!.stateFile, "utf8")) as { origins: Array<{ localStorage: Array<{ value: string }> }> }).origins[0]!.localStorage[0]!.value, "day0");
+
+    saveReturn(dir, { ...meta, lastSessionDate: "2026-12-31" }, fakeState("day1"));
+    assert.strictEqual(readCohort(dir)[0]!.meta.lastSessionDate, "2026-12-31");
+
+    // An old sign-up and an orphan state file both go; a recent one stays.
+    writeSignup(dir, metaFor("signup-ancient", { signupAt: "2026-10-01T10:00:00Z" }), fakeState("old"));
+    writeFileSync(statePath(dir, "signup-orphan"), JSON.stringify(fakeState("orphan")), "utf8");
+    pruneCohort(dir, COHORT_NOW);
+    assert.deepStrictEqual(readCohort(dir).map((entry) => entry.meta.signupId), ["signup-20261230-14-IN-0"]);
+    assert.strictEqual(existsSync(statePath(dir, "signup-orphan")), false);
+    assert.strictEqual(existsSync(path.join(dir, "signup-ancient.meta.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+check("plan: new-visitor slots are deterministic sign-up slots capped at 4 per region per day", () => {
+  const plan = buildPlan(COHORT_NOW, 200, []);
+  for (const region of REGIONS) {
+    const signups = plan.sessions.filter((s) => s.kind === "new-visitor" && s.region === region);
+    assert.strictEqual(signups.length, COHORT_SIGNUPS_PER_DAY_PER_REGION, `${region} should open the full daily cap`);
+    assert.deepStrictEqual(
+      signups.map((s) => s.persona.id),
+      [0, 1, 2, 3].map((n) => signupSlotId(COHORT_NOW, region, n)),
+    );
+  }
+  // Sign-ups already enrolled today use up the region's cap.
+  const today = metaFor(signupSlotId(COHORT_NOW, "IN", 0), { signupAt: "2026-12-30T08:00:00Z", lastSessionDate: "2026-12-30" });
+  const capped = buildPlan(COHORT_NOW, 200, [{ meta: today, stateFile: "/x" }]);
+  const inSignups = capped.sessions.filter((s) => s.kind === "new-visitor" && s.region === "IN");
+  // One slot is already enrolled, so only n = 1..3 are left, and n = 0 is skipped.
+  assert.deepStrictEqual(inSignups.map((s) => s.persona.id), [1, 2, 3].map((n) => signupSlotId(COHORT_NOW, "IN", n)));
+  assert.ok(!inSignups.some((s) => s.persona.id === today.signupId), "an enrolled slot must not sign up twice");
+});
+
+check("plan: due sign-ups get their own slots, at most 8 per run, never twice in one run", () => {
+  const due: SignupEntry[] = [];
+  for (let i = 0; i < 1000 && due.length < 12; i++) {
+    const id = `signup-due-${i}`;
+    if (hashUnit(`${id}:2026-12-30`) < returnProbability(3)) {
+      due.push({ meta: metaFor(id, { region: REGIONS[i % REGIONS.length]! }), stateFile: "/x" });
+    }
+  }
+  assert.ok(due.length >= 12, "expected at least 12 due ids");
+  assert.strictEqual(dueSignups(due, COHORT_NOW).length, 12);
+
+  const plan = buildPlan(COHORT_NOW, 10, due);
+  const returns = plan.sessions.filter((s) => s.kind === "returning-signup");
+  assert.strictEqual(returns.length, COHORT_MAX_RETURNS_PER_RUN);
+  const ids = returns.map((s) => s.persona.id);
+  assert.strictEqual(new Set(ids).size, ids.length, "a sign-up must never be planned twice in one run");
+  for (const session of returns) {
+    assert.ok(session.signup !== undefined);
+    assert.strictEqual(session.persona.username, session.signup.username);
+    assert.strictEqual(session.region, session.signup.region);
+  }
+  // The fixed personas still fill the traffic slots exactly as before.
+  assert.strictEqual(plan.sessions.filter((s) => s.kind === "returning").length, plan.total - returns.length - plan.sessions.filter((s) => s.kind === "new-visitor").length);
+});
+
+check("plan: a sign-up whose last session was today is not planned again", () => {
+  const id = "signup-due-0";
+  let dueId = "";
+  for (let i = 0; i < 1000 && dueId === ""; i++) {
+    if (hashUnit(`signup-again-${i}:2026-12-30`) < returnProbability(3)) dueId = `signup-again-${i}`;
+  }
+  assert.ok(dueId !== "", `expected a due id (first probe was ${id})`);
+  const plan = buildPlan(COHORT_NOW, 10, [{ meta: metaFor(dueId, { lastSessionDate: "2026-12-30" }), stateFile: "/x" }]);
+  assert.strictEqual(plan.sessions.filter((s) => s.kind === "returning-signup").length, 0);
 });
 
 // --- Summary -----------------------------------------------------------------

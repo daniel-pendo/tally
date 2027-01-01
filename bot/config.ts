@@ -480,14 +480,6 @@ export const PENDO_EXPECTED_HOSTS: string[] = (process.env.BOT_PENDO_HOSTS || "p
 // seed-data.ts with every other content pool.
 
 /**
- * Which archetype's action weights and abandon rate a brand-new visitor
- * borrows. `explorer` is the honest fit: wide navigation, opens a lot of
- * dialogs, abandons often. Its `sessionLength` is deliberately NOT used —
- * see NEW_VISITOR_WALK_MIN/MAX.
- */
-export const NEW_VISITOR_ARCHETYPE: Archetype = "explorer";
-
-/**
  * The abandon rate a new-visitor session uses instead of borrowing
  * `explorer`'s 0.45. Applied per multi-step action across a short walk,
  * 0.45 compounds to almost no completed flows, starving the
@@ -540,3 +532,40 @@ export const NEW_VISITOR_LOCALE_CHANGE_RATE = 0.6;
 /** The app's own zod rule (signUpSchema): username is 3-30 chars of [A-Za-z0-9_]. Generated usernames are padded/trimmed to fit. */
 export const SIGNUP_USERNAME_MIN_LEN = 3;
 export const SIGNUP_USERNAME_MAX_LEN = 30;
+
+// --- Returning sign-ups cohort ----------------------------------------------
+//
+// New visitors sign up in deterministic slots and the bot saves their browser
+// state so they can come back over the following COHORT_RETENTION_DAYS days.
+// Design: docs/superpowers/specs/2026-12-29-usage-bot-returning-signups-design.md
+
+/**
+ * Where per-sign-up meta and storageState files live. Resolved against bot/
+ * like FAILURE_DIR, so a run started from the repo root still finds them.
+ * BOT_STATE_DIR overrides (relative paths still resolve against bot/).
+ */
+export const COHORT_STATE_DIR: string = process.env.BOT_STATE_DIR || "state/signups";
+/** Cap on new sign-ups per region per UTC day (4 x 3 regions = 12 a day). */
+export const COHORT_SIGNUPS_PER_DAY_PER_REGION = 4;
+/** Cap on due sign-ups run in one run. */
+export const COHORT_MAX_RETURNS_PER_RUN = 8;
+/** A sign-up stops returning after this many days. */
+export const COHORT_RETENTION_DAYS = 45;
+/** p(1): chance a sign-up is due on its first day after sign-up. */
+export const COHORT_RETURN_RATE_DAY1 = 0.5;
+/** p(d) = DAY1 * DECAY^(d-1). */
+export const COHORT_RETURN_DECAY = 0.93;
+/**
+ * Receipts stay off for cohort sessions: the app stores them as Blobs, and
+ * Playwright's storageState({ indexedDB: true }) restores a Blob as `{}`.
+ * Seeded personas keep TRANSACTION_RECEIPT_RATE.
+ */
+export const COHORT_RECEIPT_RATE = 0;
+/** Archetype mix for a new sign-up, drawn at sign-up time and stored in meta. */
+export const COHORT_ARCHETYPE_WEIGHTS: Record<Archetype, number> = {
+  power: 10,
+  regular: 30,
+  casual: 25,
+  explorer: 20,
+  churning: 15,
+};

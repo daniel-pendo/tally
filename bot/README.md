@@ -75,6 +75,7 @@ These control one run. Set them before `npm run run`.
 | `BOT_SESSIONS` | A whole number, 0 or more. Overrides the total session count for this run — normally the traffic curve decides that. Sessions are still split across `IN`/`EU`/`US` in the same proportions the curve gives that hour. It is a **ceiling, not an exact count**: the show-up gate (below) can leave a region with nobody available, and those slots go unplanned. | unset — use the traffic curve |
 | `BOT_PENDO_HOSTS` | Comma-separated hosts that must each receive beacons; a quiet one is a data-quality warning. A single-env target such as `apps/dev` needs `pendo-dev.pendo-dev.com`, or the run warns about the quiet ionchef host. | `pendo-dev.pendo-dev.com,pendo-ionchef.pendo-dev.com` |
 | `BOT_DRY_RUN` | Set to the exact string `true` to print the planned sessions and exit 0 without launching a browser. | unset — a real run |
+| `BOT_STATE_DIR` | Where cohort sign-up meta and state files live, resolved against `bot/` like `FAILURE_DIR`. Point it somewhere else for a local experiment so a real run's state is untouched. | `state/signups` |
 
 Note: the GitHub Actions workflow only wires up `APP_URL` and `BOT_PENDO_HOSTS`
 (repository variables), `BOT_SESSIONS` and `BOT_DRY_RUN`. `HEADLESS` and `BOT_NOW` are local debugging knobs — the
@@ -382,7 +383,34 @@ If any session failed, a `failed sessions:` block follows, listing each
 one's index, region, persona, the page URL it was on, the error's first
 line, and the path to its screenshot (if one was captured).
 
-### Where failure screenshots land
+### Returning sign-ups cohort
+
+New visitors sign up in deterministic slots and come back over the next 45
+days as the same Pendo visitor. Design:
+`docs/superpowers/specs/2026-12-29-usage-bot-returning-signups-design.md`.
+
+- **Slot id:** `signup-YYYYMMDD-HH-<region>-<n>` (UTC hour, `n` 0-based). A
+  same-hour re-run draws the same person, and a slot whose meta file exists is
+  skipped — a retry, not a second sign-up.
+- **State:** `bot/state/signups/<id>.meta.json` (identity, Pendo ids, workspace
+  name, archetype, `lastSessionDate`) and `<id>.state.json` (Playwright
+  `storageState({ indexedDB: true })`). Written at sign-up once the workspace
+  exists, overwritten at the end of every session that reached the app.
+- **Return schedule:** a sign-up of age `d` UTC days is due when
+  `hashUnit(id + ":" + today) < 0.5 * 0.93^(d-1)` and `lastSessionDate` is not
+  today; nothing after day 45. Due sign-ups get their own slots, up to 8 a run.
+- **Caps:** 4 sign-ups per region per UTC day (12 a day); slots over the cap
+  fall through to the returning draw.
+- **Receipts:** cohort sessions never attach one (`COHORT_RECEIPT_RATE = 0`) —
+  `storageState` restores a Blob as `{}`. Seeded personas keep receipts.
+- **Cache:** `.github/workflows/usage-bot.yml` restores `bot/state` with
+  `actions/cache/restore` (`bot-state-` prefix) and saves it under
+  `bot-state-${{ github.run_id }}` with `if: always()`. Cache loss means the
+  cohort restarts from that day's sign-ups.
+- **Pruning:** sign-ups older than 46 days are deleted at the start of a real
+  run; a dry run never creates, prunes or writes anything.
+
+## Where failure screenshots land
 
 On the runner, a failed session writes a `.txt` note (session details, full
 error, URL) and a `.png` screenshot into `bot/failures/`.
