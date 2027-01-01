@@ -16,6 +16,8 @@ export interface CategorySpend {
   name: string;
   amount: number;
   color: string;
+  /** Percent change vs the same category's spend last month; null when last month was 0. */
+  percentChange: number | null;
 }
 
 export interface MonthlyTrend {
@@ -81,10 +83,19 @@ export function useDashboardStats(workspaceId: string): DashboardStats {
       categorySpendMap.set(t.categoryId, (categorySpendMap.get(t.categoryId) ?? 0) + t.amount);
     });
 
+  const lastMonthSpendMap = new Map<string, number>();
+  transactions
+    .filter((t) => t.type === "expense" && isInMonth(t.date, subMonths(now, 1)))
+    .forEach((t) => {
+      lastMonthSpendMap.set(t.categoryId, (lastMonthSpendMap.get(t.categoryId) ?? 0) + t.amount);
+    });
+
   const categoryBreakdown: CategorySpend[] = Array.from(categorySpendMap.entries())
     .map(([id, amount]) => {
       const cat = categoryMap.get(id);
-      return { name: cat?.name ?? "Unknown", amount, color: cat?.color ?? "#6b7280" };
+      const lastMonth = lastMonthSpendMap.get(id) ?? 0;
+      const percentChange = lastMonth > 0 ? ((amount - lastMonth) / lastMonth) * 100 : null;
+      return { name: cat?.name ?? "Unknown", amount, color: cat?.color ?? "#6b7280", percentChange };
     })
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 6);
