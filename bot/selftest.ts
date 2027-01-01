@@ -2020,6 +2020,14 @@ check("plan: new-visitor slots are deterministic sign-up slots capped at 4 per r
   // One slot is already enrolled, so only n = 1..3 are left, and n = 0 is skipped.
   assert.deepStrictEqual(inSignups.map((s) => s.persona.id), [1, 2, 3].map((n) => signupSlotId(COHORT_NOW, "IN", n)));
   assert.ok(!inSignups.some((s) => s.persona.id === today.signupId), "an enrolled slot must not sign up twice");
+
+  // Once four sign-ups exist today, the region opens no more slots.
+  const fullDay = [0, 1, 2, 3].map((n) => ({
+    meta: metaFor(signupSlotId(COHORT_NOW, "IN", n), { signupAt: "2026-12-30T08:00:00Z", lastSessionDate: "2026-12-30" }),
+    stateFile: "/x",
+  }));
+  const closed = buildPlan(COHORT_NOW, 200, fullDay);
+  assert.strictEqual(closed.sessions.filter((s) => s.kind === "new-visitor" && s.region === "IN").length, 0);
 });
 
 check("plan: due sign-ups get their own slots, at most 8 per run, never twice in one run", () => {
@@ -2033,7 +2041,8 @@ check("plan: due sign-ups get their own slots, at most 8 per run, never twice in
   assert.ok(due.length >= 12, "expected at least 12 due ids");
   assert.strictEqual(dueSignups(due, COHORT_NOW).length, 12);
 
-  const plan = buildPlan(COHORT_NOW, 10, due);
+  const baseline = buildPlan(COHORT_NOW, null, []);
+  const plan = buildPlan(COHORT_NOW, null, due);
   const returns = plan.sessions.filter((s) => s.kind === "returning-signup");
   assert.strictEqual(returns.length, COHORT_MAX_RETURNS_PER_RUN);
   const ids = returns.map((s) => s.persona.id);
@@ -2043,8 +2052,30 @@ check("plan: due sign-ups get their own slots, at most 8 per run, never twice in
     assert.strictEqual(session.persona.username, session.signup.username);
     assert.strictEqual(session.region, session.signup.region);
   }
-  // The fixed personas still fill the traffic slots exactly as before.
-  assert.strictEqual(plan.sessions.filter((s) => s.kind === "returning").length, plan.total - returns.length - plan.sessions.filter((s) => s.kind === "new-visitor").length);
+  // The traffic slots (fixed personas + new sign-ups) are unchanged by the returns.
+  const traffic = (p: typeof plan) => p.sessions.filter((s) => s.kind !== "returning-signup").map((s) => s.persona.id);
+  assert.deepStrictEqual(traffic(plan), traffic(baseline));
+
+  // BOT_SESSIONS stays a ceiling: returns never push the run over it.
+  const capped = buildPlan(COHORT_NOW, 3, due);
+  assert.ok(capped.total <= 3, `BOT_SESSIONS=3 planned ${capped.total} sessions`);
+});
+
+check("plan: due sign-ups are taken youngest first, so D1/D2 returns are not starved", () => {
+  const findDue = (prefix: string, age: number): SignupEntry | undefined => {
+    const signupAt = new Date(COHORT_NOW.getTime() - age * 86_400_000).toISOString();
+    for (let i = 0; i < 2000; i++) {
+      const id = `${prefix}-${i}`;
+      const meta = metaFor(id, { signupAt, lastSessionDate: signupAt.slice(0, 10) });
+      if (isDue(meta, COHORT_NOW)) return { meta, stateFile: "/x" };
+    }
+    return undefined;
+  };
+  const young = findDue("signup-young", 1);
+  const old = findDue("signup-old", 20);
+  assert.ok(young !== undefined && old !== undefined, "expected a due id at day 1 and day 20");
+  const ordered = dueSignups([old!, young!], COHORT_NOW);
+  assert.strictEqual(ordered[0]!.signupId, young!.meta.signupId, "the younger sign-up must come first");
 });
 
 check("plan: a sign-up whose last session was today is not planned again", () => {

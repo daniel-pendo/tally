@@ -70,7 +70,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: bot/state
-          key: bot-state-${{ github.run_id }}
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             bot-state-
 
@@ -112,7 +112,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: bot/state
-          key: bot-state-${{ github.run_id }}
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       # `always()`, not `failure()`: run.ts exits 0 for anything under
       # MAX_FAILURE_RATE, so an isolated session failure writes a screenshot

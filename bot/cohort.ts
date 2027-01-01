@@ -182,10 +182,14 @@ export function pruneCohort(stateDir: string, now: Date): void {
   }
 }
 
-/** Enrolled sign-ups due on `now`'s UTC date, in a stable order. */
+/**
+ * Enrolled sign-ups due on `now`'s UTC date, youngest first: with a per-run
+ * cap, D1/D2 returns are what the feature exists to show, so the newest
+ * sign-ups must not be starved by the oldest ones. Ties break by signupId.
+ */
 export function dueSignups(entries: readonly SignupEntry[], now: Date): SignupMeta[] {
   return entries
     .map((entry) => entry.meta)
     .filter((meta) => isDue(meta, now))
-    .sort((a, b) => (a.signupId < b.signupId ? -1 : a.signupId > b.signupId ? 1 : 0));
+    .sort((a, b) => ageDays(a, now) - ageDays(b, now) || (a.signupId < b.signupId ? -1 : a.signupId > b.signupId ? 1 : 0));
 }

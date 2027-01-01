@@ -119,8 +119,11 @@ reads the files; `buildPlan` stays pure):
 - **Due sign-ups get their own slots**, on top of the traffic curve, capped at
   `COHORT_MAX_RETURNS_PER_RUN = 8` per run — they do not compete with the
   fixed personas, so observed return rates match the `p(d)` table (up to the
-  per-run cap) and the 40 personas keep their current activity. A sign-up runs
-  at most once per day and never twice in one run.
+  per-run cap) and the 40 personas keep their current activity. Due sign-ups
+  are taken youngest first, so D1/D2 returns are not starved by older ones
+  when more than 8 are due. A sign-up runs at most once per day and never
+  twice in one run. When `BOT_SESSIONS` is set it stays a ceiling: returns
+  only fill room left under it.
 - The returning pool for the traffic-curve slots is unchanged: the existing
   `showingUp` personas only.
 - `PlannedSession` gains `kind: "returning-signup"` and the sign-up's meta.

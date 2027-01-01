@@ -289,26 +289,24 @@ export function buildPlan(
       (persona) => persona.region === region && showsUp(persona, now, rng),
     );
 
-    // How many new-visitor slots this region may still open today. Slots over
-    // the cap fall through to the returning draw below. A slot already
-    // enrolled today (same-hour re-run) is skipped, and the next free slot
-    // number takes its place so the day still reaches its cap.
-    const remainingDailyCap = Math.max(0, COHORT_SIGNUPS_PER_DAY_PER_REGION - signupsToday[region]);
-    const targetNewVisitors = Math.min(newVisitorsPerRegion[region], remainingDailyCap);
-    const signupSlots: number[] = [];
-    for (let n = 0; signupSlots.length < targetNewVisitors && n < targetNewVisitors + COHORT_SIGNUPS_PER_DAY_PER_REGION * 2; n++) {
-      if (!enrolledIds.has(signupSlotId(now, region, n))) signupSlots.push(n);
-    }
-    const newVisitorSlots = signupSlots.length;
+    // Slots 0..newVisitorsPerRegion-1 are this hour's sign-up slots. A slot
+    // whose meta file already exists (same-hour re-run) is skipped, never run
+    // twice. Once today's existing sign-ups plus this run's planned ones reach
+    // COHORT_SIGNUPS_PER_DAY_PER_REGION, the remaining slots fall through to
+    // the returning draw below.
+    let newVisitorsPlanned = 0;
+    const capReached = (): boolean =>
+      signupsToday[region] + newVisitorsPlanned >= COHORT_SIGNUPS_PER_DAY_PER_REGION;
 
     let planned = 0;
     let fallbacksUsed = 0;
     for (let slot = 0; slot < requestedPerRegion[region]; slot++) {
       const index = sessions.length + 1;
       const seed = `session:${now.toISOString()}:${index}`;
-      const isNewVisitorSlot = slot < newVisitorSlots;
-      if (isNewVisitorSlot) {
-        const signupId = signupSlotId(now, region, signupSlots[slot]!);
+      if (slot < newVisitorsPerRegion[region] && !capReached()) {
+        const signupId = signupSlotId(now, region, slot);
+        // Same-hour re-run: this slot already signed up. Skip it.
+        if (enrolledIds.has(signupId)) continue;
         sessions.push({
           index,
           region,
@@ -316,6 +314,7 @@ export function buildPlan(
           persona: signupPersona(signupId, region),
           seed,
         });
+        newVisitorsPlanned += 1;
         planned += 1;
         continue;
       }
@@ -323,9 +322,8 @@ export function buildPlan(
         // A returning slot nobody turned up for falls back to a fresh account,
         // as before — but only inside the region's daily cap, and a slot over
         // the new-visitor rate still falls through rather than becoming one.
-        const capLeft = COHORT_SIGNUPS_PER_DAY_PER_REGION - signupsToday[region] - newVisitorSlots - fallbacksUsed;
-        if (slot < newVisitorsPerRegion[region] || capLeft <= 0) continue;
-        let n = newVisitorSlots + fallbacksUsed;
+        if (slot < newVisitorsPerRegion[region] || capReached()) continue;
+        let n = newVisitorsPerRegion[region] + fallbacksUsed;
         while (enrolledIds.has(signupSlotId(now, region, n))) n++;
         fallbacksUsed += 1;
         const signupId = signupSlotId(now, region, n);
@@ -336,6 +334,7 @@ export function buildPlan(
           persona: signupPersona(signupId, region),
           seed,
         });
+        newVisitorsPlanned += 1;
         planned += 1;
         continue;
       }
@@ -358,7 +357,10 @@ export function buildPlan(
   // not compete with the fixed personas and the observed return rate matches
   // the curve. Never twice in one run.
   const plannedSignups = new Set(sessions.map((session) => session.persona.id));
-  for (const meta of dueSignups(cohort, now).slice(0, COHORT_MAX_RETURNS_PER_RUN)) {
+  const returnCap = totalOverride === null
+    ? COHORT_MAX_RETURNS_PER_RUN
+    : Math.max(0, Math.min(COHORT_MAX_RETURNS_PER_RUN, totalOverride - sessions.length));
+  for (const meta of dueSignups(cohort, now).slice(0, returnCap)) {
     if (plannedSignups.has(meta.signupId)) continue;
     plannedSignups.add(meta.signupId);
     sessions.push({
@@ -820,15 +822,17 @@ async function driveSession(
     const dashboard = page.getByRole("heading", { name: "Dashboard", level: 1 });
     const signIn = page.getByRole("button", { name: "Sign in", exact: true });
     await dashboard.or(signIn).first().waitFor({ timeout: SEED_LANDMARK_TIMEOUT_MS });
-    cohort.appLoaded = true;
     if (await signIn.isVisible()) {
       // Drive the real sign-in form — no seeded persona ever exercises it.
+      // Until the dashboard renders, a broken restore (empty IndexedDB, bad
+      // credentials) must not overwrite the stored state.
       await page.locator("#email").fill(planned.persona.email);
       await page.locator("#password").fill(planned.persona.password);
       await signIn.click();
       await dashboard.waitFor({ timeout: SEED_LANDMARK_TIMEOUT_MS });
       await think(page, ctx);
     }
+    cohort.appLoaded = true;
     const expected = meta.visitorId && meta.accountId
       ? { visitorId: meta.visitorId, accountId: meta.accountId }
       : null;
@@ -961,7 +965,8 @@ async function runOneSession(
     assistantOff: false,
     assistant: createAssistantPlanner({
       sessionSeed: planned.seed,
-      styleKey: seed === null ? planned.seed : planned.persona.id,
+      // A returning sign-up keeps one writing style across its visits.
+      styleKey: planned.kind === "returning-signup" ? planned.persona.id : seed === null ? planned.seed : planned.persona.id,
       archetype: planned.persona.archetype,
       mix: INTENT_MIX[planned.persona.archetype],
       data: seed === null ? newVisitorPromptData(sessionNow) : promptDataFromSeed(seed, sessionNow),
