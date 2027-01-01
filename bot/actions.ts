@@ -103,6 +103,8 @@ export interface SessionCtx {
   rng: Rng;
   /** Probability, per multi-step action, that the persona bails out mid-flow. Comes from the persona's archetype. */
   abandonRate: number;
+  /** Chance addTransaction attaches a receipt; omitted means TRANSACTION_RECEIPT_RATE. Cohort sessions pass 0. */
+  receiptRate?: number;
   log: (msg: string) => void;
   /** Set once a panel alert appears; the assistant is not used again this session. */
   assistantOff: boolean;
@@ -794,7 +796,7 @@ async function runAddTransaction(page: Page, ctx: SessionCtx): Promise<void> {
   if (ctx.rng.chance(TRANSACTION_NOTES_RATE)) {
     await dialog.locator("#notes").fill(ctx.rng.pick(TRANSACTION_NOTE_POOL));
   }
-  if (ctx.rng.chance(TRANSACTION_RECEIPT_RATE)) {
+  if (ctx.rng.chance(ctx.receiptRate ?? TRANSACTION_RECEIPT_RATE)) {
     // The file input is hidden, so click "Attach receipt" like a person does
     // and answer the file chooser it opens. The file is staged until the
     // transaction saves, and its "View {name}" tile confirms it was accepted.

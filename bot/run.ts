@@ -38,7 +38,7 @@
 //   - A failed session never aborts the run, and its context is always
 //     closed.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, errors, type Browser, type BrowserContext, type Page } from "playwright";
@@ -46,6 +46,10 @@ import {
   APP_URL,
   ASSISTANT_FOCUS_SHARE,
   ASSISTANT_TURNS_PER_RUN_MAX,
+  COHORT_MAX_RETURNS_PER_RUN,
+  COHORT_RECEIPT_RATE,
+  COHORT_SIGNUPS_PER_DAY_PER_REGION,
+  COHORT_STATE_DIR,
   FAILURE_DIR,
   HEADLESS,
   MAX_ACTION_FAILURE_RATE,
@@ -54,7 +58,6 @@ import {
   NAV_LANDMARK_TIMEOUT_MS,
   NEW_VISITOR_ABANDON_RATE,
   NEW_VISITOR_ACTIONS,
-  NEW_VISITOR_ARCHETYPE,
   NEW_VISITOR_CURRENCY_CHANGE_RATE,
   NEW_VISITOR_LOCALE_CHANGE_RATE,
   NEW_VISITOR_RATE,
@@ -71,6 +74,7 @@ import {
   SHOW_UP_GATE_PERIOD,
   SHOW_UP_SHORTFALL,
   SIGN_OUT_MIN_WALK_FRACTION,
+  TRANSACTION_RECEIPT_RATE,
   USER_AGENTS,
   VIEWPORTS,
   makeRng,
@@ -99,6 +103,21 @@ import {
 import { ARCHETYPES, PERSONAS, buildSeedData, type ActionName, type Persona, type SeedData } from "./personas";
 import { clearBrowserState, seedPersona } from "./seed";
 import {
+  dueSignups,
+  personaFromMeta,
+  pruneCohort,
+  readCohort,
+  saveReturn,
+  signupPersona,
+  signupSlotId,
+  statePath,
+  todayOf,
+  writeSignup,
+  type SavedStorageState,
+  type SignupEntry,
+  type SignupMeta,
+} from "./cohort";
+import {
   buildNewVisitorIdentity,
   CURRENCY_OPTION_LABELS,
   LOCALE_OPTION_LABELS,
@@ -111,7 +130,7 @@ import {
 // Plan
 // =============================================================================
 
-export type SessionKind = "returning" | "new-visitor";
+export type SessionKind = "returning" | "new-visitor" | "returning-signup";
 
 export interface PlannedSession {
   /** 1-based, stable for the life of the run. Used in logs, screenshot names and the summary. */
@@ -127,6 +146,8 @@ export interface PlannedSession {
   persona: Persona;
   /** Seeds this session's PRNG. Derived from the plan's clock and the slot index, so a session is reproducible on its own and unaffected by what order the pool happens to run it in. */
   seed: string;
+  /** For a returning-signup session: what was stored at sign-up. */
+  signup?: SignupMeta;
 }
 
 export interface SessionPlan {
@@ -142,14 +163,6 @@ export interface SessionPlan {
   perRegion: Record<Region, number>;
   sessions: PlannedSession[];
 }
-
-/**
- * The synthetic account id a new visitor's persona carries. Nothing reads it
- * — sign-up mints the app's real User and Workspace ids — but `Persona`
- * requires the field, and a recognisable value beats an empty string when it
- * turns up in a log.
- */
-const NEW_VISITOR_ACCOUNT_ID = "acct-new-visitor";
 
 /**
  * Splits `total` across `weights` by largest remainder, so the parts always
@@ -172,36 +185,6 @@ function apportion(total: number, weights: number[]): number[] {
     remaining -= 1;
   }
   return parts;
-}
-
-/**
- * A brand-new person: name, username and email, all generated from one name
- * draw (see `buildNewVisitorIdentity` in seed-data.ts).
- *
- * Nothing here guards against two sessions drawing the same identity, and
- * nothing needs to. Each session runs in its own `browser.newContext()` — an
- * isolated storage partition — and `signUpNewVisitor` clears that partition
- * before it starts, so the app's uniqueness check (a `by-username` /
- * `by-email` lookup against its own IndexedDB) only ever sees the one user
- * about to be created. Two identical usernames in two contexts never meet.
- *
- * That is what lets the identity come from the seeded PRNG at all. The old
- * code appended a base-36 wall-clock stamp precisely because it assumed a
- * shared database — and that stamp was the thing making these read as test
- * data and getting them discarded.
- */
-function newVisitorPersona(rng: Rng, region: Region, index: number): Persona {
-  const identity = buildNewVisitorIdentity(rng);
-  return {
-    id: `new-visitor-${index}`,
-    username: identity.username,
-    email: identity.email,
-    password: PERSONA_PASSWORD,
-    displayName: identity.displayName,
-    accountId: NEW_VISITOR_ACCOUNT_ID,
-    region,
-    archetype: NEW_VISITOR_ARCHETYPE,
-  };
 }
 
 /**
@@ -232,8 +215,17 @@ function showsUp(persona: Persona, now: Date, planRng: Rng): boolean {
  * same proportion the hour's curve gives them. It is a CEILING, not an exact
  * count — the show-up gate below can leave a region short of personas, and
  * with SHOW_UP_SHORTFALL at its "plan-fewer" default those slots go unplanned.
+ *
+ * `cohort` is the enrolled sign-ups read from disk by the caller (see
+ * cohort.ts). New-visitor slots are deterministic sign-up slots capped per
+ * region per UTC day; due sign-ups get their own slots on top of the traffic
+ * curve, capped at COHORT_MAX_RETURNS_PER_RUN.
  */
-export function buildPlan(now: Date, totalOverride: number | null = null): SessionPlan {
+export function buildPlan(
+  now: Date,
+  totalOverride: number | null = null,
+  cohort: readonly SignupEntry[] = [],
+): SessionPlan {
   const rng = makeRng(`plan:${now.toISOString()}`);
   const hour = now.getUTCHours();
 
@@ -268,6 +260,19 @@ export function buildPlan(now: Date, totalOverride: number | null = null): Sessi
     newVisitorsPerRegion[region] = newVisitorShares[i];
   });
 
+  // Cohort bookkeeping: sign-ups already enrolled today per region (the daily
+  // cap counts them) and every signupId that must not sign up twice.
+  const today = todayOf(now);
+  const signupsToday = {} as Record<Region, number>;
+  for (const region of REGIONS) signupsToday[region] = 0;
+  const enrolledIds = new Set<string>();
+  for (const { meta } of cohort) {
+    enrolledIds.add(meta.signupId);
+    if (meta.signupAt.slice(0, 10) === today && REGIONS.includes(meta.region)) {
+      signupsToday[meta.region] += 1;
+    }
+  }
+
   const perRegion = {} as Record<Region, number>;
   const sessions: PlannedSession[] = [];
 
@@ -284,19 +289,52 @@ export function buildPlan(now: Date, totalOverride: number | null = null): Sessi
       (persona) => persona.region === region && showsUp(persona, now, rng),
     );
 
+    // Slots 0..newVisitorsPerRegion-1 are this hour's sign-up slots. A slot
+    // whose meta file already exists (same-hour re-run) is skipped, never run
+    // twice. Once today's existing sign-ups plus this run's planned ones reach
+    // COHORT_SIGNUPS_PER_DAY_PER_REGION, the remaining slots fall through to
+    // the returning draw below.
+    let newVisitorsPlanned = 0;
+    const capReached = (): boolean =>
+      signupsToday[region] + newVisitorsPlanned >= COHORT_SIGNUPS_PER_DAY_PER_REGION;
+
     let planned = 0;
+    let fallbacksUsed = 0;
     for (let slot = 0; slot < requestedPerRegion[region]; slot++) {
       const index = sessions.length + 1;
       const seed = `session:${now.toISOString()}:${index}`;
-      const isNewVisitorSlot = slot < newVisitorsPerRegion[region];
-      if (isNewVisitorSlot || (showingUp.length === 0 && SHOW_UP_SHORTFALL === "new-visitor")) {
+      if (slot < newVisitorsPerRegion[region] && !capReached()) {
+        const signupId = signupSlotId(now, region, slot);
+        // Same-hour re-run: this slot already signed up. Skip it.
+        if (enrolledIds.has(signupId)) continue;
         sessions.push({
           index,
           region,
           kind: "new-visitor",
-          persona: newVisitorPersona(rng, region, index),
+          persona: signupPersona(signupId, region),
           seed,
         });
+        newVisitorsPlanned += 1;
+        planned += 1;
+        continue;
+      }
+      if (showingUp.length === 0 && SHOW_UP_SHORTFALL === "new-visitor") {
+        // A returning slot nobody turned up for falls back to a fresh account,
+        // as before — but only inside the region's daily cap, and a slot over
+        // the new-visitor rate still falls through rather than becoming one.
+        if (slot < newVisitorsPerRegion[region] || capReached()) continue;
+        let n = newVisitorsPerRegion[region] + fallbacksUsed;
+        while (enrolledIds.has(signupSlotId(now, region, n))) n++;
+        fallbacksUsed += 1;
+        const signupId = signupSlotId(now, region, n);
+        sessions.push({
+          index,
+          region,
+          kind: "new-visitor",
+          persona: signupPersona(signupId, region),
+          seed,
+        });
+        newVisitorsPlanned += 1;
         planned += 1;
         continue;
       }
@@ -313,6 +351,27 @@ export function buildPlan(now: Date, totalOverride: number | null = null): Sessi
       planned += 1;
     }
     perRegion[region] = planned;
+  }
+
+  // Due sign-ups get their own slots on top of the traffic curve, so they do
+  // not compete with the fixed personas and the observed return rate matches
+  // the curve. Never twice in one run.
+  const plannedSignups = new Set(sessions.map((session) => session.persona.id));
+  const returnCap = totalOverride === null
+    ? COHORT_MAX_RETURNS_PER_RUN
+    : Math.max(0, Math.min(COHORT_MAX_RETURNS_PER_RUN, totalOverride - sessions.length));
+  for (const meta of dueSignups(cohort, now).slice(0, returnCap)) {
+    if (plannedSignups.has(meta.signupId)) continue;
+    plannedSignups.add(meta.signupId);
+    sessions.push({
+      index: sessions.length + 1,
+      region: meta.region,
+      kind: "returning-signup",
+      persona: personaFromMeta(meta),
+      seed: `session:${now.toISOString()}:${sessions.length + 1}`,
+      signup: meta,
+    });
+    perRegion[meta.region] += 1;
   }
 
   return { now, total: sessions.length, requestedPerRegion, perRegion, sessions };
@@ -356,6 +415,7 @@ function requestedTotal(plan: SessionPlan): number {
 
 function formatPlan(plan: SessionPlan, totalOverride: number | null): string {
   const newVisitors = plan.sessions.filter((s) => s.kind === "new-visitor").length;
+  const returningSignups = plan.sessions.filter((s) => s.kind === "returning-signup").length;
   const share = plan.total === 0 ? 0 : (newVisitors / plan.total) * 100;
   const requested = requestedTotal(plan);
   const lines = [
@@ -366,6 +426,7 @@ function formatPlan(plan: SessionPlan, totalOverride: number | null): string {
     `planned        ${plan.total} session(s) — ${perRegionSummary(plan.perRegion)}` +
       ` (${requested - plan.total} dropped by the show-up gate)`,
     `new visitors   ${newVisitors} (${share.toFixed(0)}% of planned, target ${(NEW_VISITOR_RATE * 100).toFixed(0)}%)`,
+    `returning su   ${returningSignups} due sign-up(s) from the cohort`,
     `count from     ${totalOverride === null ? "the traffic curve" : `BOT_SESSIONS=${totalOverride}`}`,
     `shortfall      SHOW_UP_SHORTFALL=${SHOW_UP_SHORTFALL}`,
     "",
@@ -517,7 +578,7 @@ type PendoWindow = Window & {
 };
 
 /** Never throws: a Pendo problem is a data-quality warning and must not fail the session or the run. */
-export async function checkPendo(read: () => Promise<PendoState | "not-ready">, seed: SeedData | null, log: (msg: string) => void): Promise<PendoReading> {
+export async function checkPendo(read: () => Promise<PendoState | "not-ready">, expected: PendoIds | null, log: (msg: string) => void): Promise<PendoReading> {
   let reading: PendoReading;
   try {
     const state = await read();
@@ -526,7 +587,7 @@ export async function checkPendo(read: () => Promise<PendoState | "not-ready">, 
         ? { status: "not-ready" }
         : {
             status: "ready",
-            ...comparePendoIds(state, seed === null ? null : { visitorId: seed.user.id, accountId: seed.workspace.id }),
+            ...comparePendoIds(state, expected),
             agents: state.agents,
           };
   } catch (err) {
@@ -646,7 +707,7 @@ async function driveWalk(
  * shortcuts — a genuine first-time funnel is the whole point of these
  * sessions.
  */
-async function signUpNewVisitor(page: Page, ctx: SessionCtx): Promise<void> {
+async function signUpNewVisitor(page: Page, ctx: SessionCtx): Promise<string> {
   const { persona } = ctx;
 
   // clearBrowserState wipes storage but leaves the already-loaded page holding
@@ -706,6 +767,7 @@ async function signUpNewVisitor(page: Page, ctx: SessionCtx): Promise<void> {
   await page.getByText("Income", { exact: true }).first().waitFor({ timeout: SEED_LANDMARK_TIMEOUT_MS });
   ctx.log(`signed up as ${persona.username} <${persona.email}> and created "${workspaceName}"`);
   await think(page, ctx);
+  return workspaceName;
 }
 
 function labelFor(labels: Record<string, string>, code: string, what: string): string {
@@ -714,19 +776,37 @@ function labelFor(labels: Record<string, string>, code: string, what: string): s
   return label;
 }
 
+/** What a session has to write back to the cohort directory when it ends. */
+interface CohortProgress {
+  /** The sign-up this session belongs to (day 0 sets it after workspace creation). */
+  meta: SignupMeta | null;
+  /** Day 0 only: meta + state were written at sign-up. */
+  enrolled: boolean;
+  /** The app rendered (dashboard or sign-in page), so saving state is safe. */
+  appLoaded: boolean;
+}
+
 async function driveSession(
   page: Page,
+  context: BrowserContext,
   planned: PlannedSession,
   ctx: SessionCtx,
   counters: SessionCounters,
   seed: SeedData | null,
   pendo: SessionPendo,
+  cohort: CohortProgress,
+  stateDir: string,
+  planNow: Date,
 ): Promise<void> {
   if (seed !== null) {
     // Writes the persona's history straight into IndexedDB and comes back on
     // a rendered dashboard, so the analytics agent sees a returning user.
     await seedPersona(page, planned.persona, seed);
-    pendo.reading = await checkPendo(() => readPendoState(page), seed, ctx.log);
+    pendo.reading = await checkPendo(
+      () => readPendoState(page),
+      { visitorId: seed.user.id, accountId: seed.workspace.id },
+      ctx.log,
+    );
     const archetype = ARCHETYPES[planned.persona.archetype];
     const steps = ctx.rng.int(archetype.sessionLengthMin, archetype.sessionLengthMax);
     ctx.log(`walking ${steps} step(s)`);
@@ -734,8 +814,59 @@ async function driveSession(
     return;
   }
 
-  await signUpNewVisitor(page, ctx);
-  pendo.reading = await checkPendo(() => readPendoState(page), null, ctx.log);
+  if (planned.kind === "returning-signup" && planned.signup !== undefined) {
+    // Restored storageState: the app comes back either on the dashboard (the
+    // session was kept) or on /sign-in (an earlier session signed out).
+    const meta = planned.signup;
+    await page.goto(APP_URL);
+    const dashboard = page.getByRole("heading", { name: "Dashboard", level: 1 });
+    const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+    await dashboard.or(signIn).first().waitFor({ timeout: SEED_LANDMARK_TIMEOUT_MS });
+    if (await signIn.isVisible()) {
+      // Drive the real sign-in form — no seeded persona ever exercises it.
+      // Until the dashboard renders, a broken restore (empty IndexedDB, bad
+      // credentials) must not overwrite the stored state.
+      await page.locator("#email").fill(planned.persona.email);
+      await page.locator("#password").fill(planned.persona.password);
+      await signIn.click();
+      await dashboard.waitFor({ timeout: SEED_LANDMARK_TIMEOUT_MS });
+      await think(page, ctx);
+    }
+    cohort.appLoaded = true;
+    const expected = meta.visitorId && meta.accountId
+      ? { visitorId: meta.visitorId, accountId: meta.accountId }
+      : null;
+    pendo.reading = await checkPendo(() => readPendoState(page), expected, ctx.log);
+    const archetype = ARCHETYPES[planned.persona.archetype];
+    const steps = ctx.rng.int(archetype.sessionLengthMin, archetype.sessionLengthMax);
+    ctx.log(`walking ${steps} step(s) as a returning sign-up`);
+    await driveWalk(page, ctx, counters, ACTIONS, steps);
+    return;
+  }
+
+  const workspaceName = await signUpNewVisitor(page, ctx);
+  const signedUp: { state: PendoState | "not-ready" } = { state: "not-ready" };
+  pendo.reading = await checkPendo(async () => (signedUp.state = await readPendoState(page)), null, ctx.log);
+  cohort.appLoaded = true;
+  // Enrolled the moment the workspace exists, so a failed day-0 walk still
+  // leaves a sign-up that comes back; the state is overwritten again at the
+  // end of this session with whatever the walk changed.
+  const meta: SignupMeta = {
+    signupId: planned.persona.id,
+    region: planned.region,
+    archetype: planned.persona.archetype,
+    signupAt: planNow.toISOString(),
+    displayName: planned.persona.displayName,
+    username: planned.persona.username,
+    email: planned.persona.email,
+    visitorId: signedUp.state === "not-ready" ? "" : signedUp.state.visitorId,
+    accountId: signedUp.state === "not-ready" ? "" : signedUp.state.accountId,
+    workspaceName,
+    lastSessionDate: todayOf(planNow),
+  };
+  writeSignup(stateDir, meta, await context.storageState({ indexedDB: true }));
+  cohort.meta = meta;
+  cohort.enrolled = true;
   // First act of a fresh account is to put something in it. That is what a
   // real first session looks like, and it leaves the remaining steps a
   // workspace with data rather than an empty one.
@@ -807,6 +938,7 @@ async function runOneSession(
   planned: PlannedSession,
   planNow: Date,
   failureDir: string,
+  stateDir: string,
 ): Promise<SessionOutcome> {
   const startedAt = Date.now();
   // One instant for the seed, the prompts' "today" and the browser clock, so "yesterday" means the same day to all three.
@@ -827,11 +959,14 @@ async function runOneSession(
       planned.kind === "new-visitor"
         ? NEW_VISITOR_ABANDON_RATE
         : ARCHETYPES[planned.persona.archetype].abandonRate,
+    // Cohort sessions never attach a receipt: storageState restores a Blob as `{}`.
+    receiptRate: planned.kind === "returning" ? TRANSACTION_RECEIPT_RATE : COHORT_RECEIPT_RATE,
     log,
     assistantOff: false,
     assistant: createAssistantPlanner({
       sessionSeed: planned.seed,
-      styleKey: seed === null ? planned.seed : planned.persona.id,
+      // A returning sign-up keeps one writing style across its visits.
+      styleKey: planned.kind === "returning-signup" ? planned.persona.id : seed === null ? planned.seed : planned.persona.id,
       archetype: planned.persona.archetype,
       mix: INTENT_MIX[planned.persona.archetype],
       data: seed === null ? newVisitorPromptData(sessionNow) : promptDataFromSeed(seed, sessionNow),
@@ -841,6 +976,7 @@ async function runOneSession(
     assistantLog: { turns: [], capSkips: 0, capReached: false },
   };
   const pendo: SessionPendo = { reading: { status: "unchecked" }, beaconsByHost: {} };
+  const cohort: CohortProgress = { meta: planned.signup ?? null, enrolled: false, appLoaded: false };
 
   let context: BrowserContext | null = null;
   let page: Page | null = null;
@@ -849,7 +985,12 @@ async function runOneSession(
   let screenshot: string | null = null;
 
   try {
-    context = await browser.newContext({ viewport, userAgent });
+    const savedState = planned.kind === "returning-signup" && planned.signup !== undefined
+      ? (JSON.parse(await readFile(statePath(stateDir, planned.signup.signupId), "utf8")) as SavedStorageState)
+      : undefined;
+    context = await browser.newContext({
+      viewport, userAgent, ...(savedState === undefined ? {} : { storageState: savedState }),
+    });
     page = await context.newPage();
     // Passive: counts what the page sends, never changes or blocks it.
     page.on("request", (request) => {
@@ -863,7 +1004,7 @@ async function runOneSession(
     await preparePage(page);
     log(`start ${planned.kind} as ${planned.persona.archetype} at ${viewport.width}x${viewport.height}`);
     await withTimeout(
-      driveSession(page, planned, ctx, counters, seed, pendo),
+      driveSession(page, context, planned, ctx, counters, seed, pendo, cohort, stateDir, planNow),
       SESSION_TIMEOUT_MS,
       `session exceeded SESSION_TIMEOUT_MS (${SESSION_TIMEOUT_MS}ms)`,
     );
@@ -881,6 +1022,19 @@ async function runOneSession(
   } finally {
     log(formatBeaconLine(pendo.beaconsByHost, counters.actions));
     if (context !== null) {
+      // Save before closing, and only when the app actually rendered: a
+      // session that failed before reaching the app leaves the stored state
+      // and lastSessionDate untouched, so the sign-up is due again tomorrow.
+      if (cohort.appLoaded && cohort.meta !== null) {
+        try {
+          const state = await context.storageState({ indexedDB: true });
+          const meta: SignupMeta = { ...cohort.meta, lastSessionDate: todayOf(planNow) };
+          if (planned.kind === "returning-signup") saveReturn(stateDir, meta, state);
+          else writeSignup(stateDir, meta, state);
+        } catch (saveErr) {
+          log(`could not save cohort state (${firstLine(saveErr)})`);
+        }
+      }
       try {
         await context.close();
       } catch (closeErr) {
@@ -911,6 +1065,7 @@ async function runPool(
   browser: Browser,
   plan: SessionPlan,
   failureDir: string,
+  stateDir: string,
 ): Promise<SessionOutcome[]> {
   const outcomes = new Array<SessionOutcome>(plan.sessions.length);
   let next = 0;
@@ -925,7 +1080,7 @@ async function runPool(
           if (index >= plan.sessions.length) return;
           const planned = plan.sessions[index];
           try {
-            outcomes[index] = await runOneSession(browser, planned, plan.now, failureDir);
+            outcomes[index] = await runOneSession(browser, planned, plan.now, failureDir, stateDir);
           } catch (err) {
             // runOneSession is written not to throw. This is the belt to that
             // braces: one session must never be able to take the run down,
@@ -1014,6 +1169,7 @@ function printSummary(plan: SessionPlan, outcomes: SessionOutcome[], wallClockMs
     `app               ${APP_URL}`,
     `requested         ${requestedTotal(plan)} — ${perRegionSummary(plan.requestedPerRegion)}`,
     `planned           ${plan.total} — ${perRegionSummary(plan.perRegion)}`,
+    `returning su      ${plan.sessions.filter((s) => s.kind === "returning-signup").length} returning sign-up(s)`,
     `succeeded         ${succeeded}`,
     `failed            ${failed}`,
     `actions performed ${sum((c) => c.actions)}`,
@@ -1109,7 +1265,10 @@ async function main(): Promise<number> {
   assertAppUrlUsable();
   const now = readNow();
   const totalOverride = readSessionsOverride();
-  const plan = buildPlan(now, totalOverride);
+  const stateDir = path.resolve(BOT_DIR, COHORT_STATE_DIR);
+  // A dry run must not touch the state directory, not even pruning.
+  if (process.env.BOT_DRY_RUN !== "true") pruneCohort(stateDir, now);
+  const plan = buildPlan(now, totalOverride, readCohort(stateDir));
 
   if (process.env.BOT_DRY_RUN === "true") {
     console.log(formatPlan(plan, totalOverride));
@@ -1142,7 +1301,7 @@ async function main(): Promise<number> {
   const browser = await chromium.launch({ headless: HEADLESS });
   let outcomes: SessionOutcome[];
   try {
-    outcomes = await runPool(browser, plan, failureDir);
+    outcomes = await runPool(browser, plan, failureDir, stateDir);
   } finally {
     await browser.close();
   }
