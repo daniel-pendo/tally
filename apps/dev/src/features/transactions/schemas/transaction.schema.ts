@@ -34,7 +34,12 @@ export const transactionSchema = z.object({
   description: z.string().min(1, "Description is required").max(100, "Description must be at most 100 characters"),
   date: z.string().min(1, "Date is required"),
   isRecurring: z.boolean(),
-  notes: z.string().max(500, "Notes must be at most 500 characters"),
+  notes: z
+    .string()
+    .max(500, "Notes must be at most 500 characters")
+    // A whitespace-only note is treated as absent so no empty note chip
+    // renders in the transaction list.
+    .transform((notes) => notes.trim()),
 });
 
 export type TransactionFormValues = z.infer<typeof transactionSchema>;
