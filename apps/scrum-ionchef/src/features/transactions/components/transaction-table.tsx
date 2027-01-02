@@ -120,7 +120,7 @@ export function TransactionTable({
                       </span>
                     )}
                   </div>
-                  {tx.notes && (
+                  {tx.notes?.trim() && (
                     <span className="font-mono text-[10px] text-muted-foreground/50 truncate max-w-[200px]">
                       {tx.notes}
                     </span>

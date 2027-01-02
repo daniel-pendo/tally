@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { CalendarDays, CornerDownLeft, Loader2, Sparkles, Zap } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -14,12 +15,21 @@ interface QuickAddPaletteProps {
 export function QuickAddPalette({ open, onOpenChange }: QuickAddPaletteProps) {
   const { workspace } = useAuthContext();
   const quickAdd = useQuickAdd(workspace!.id, open);
+  const entryRef = useRef<HTMLInputElement>(null);
 
   const currency = workspace?.currency ?? "USD";
   const locale = workspace?.locale ?? "en-US";
 
   const { parsed, effectiveCategory } = quickAdd;
   const hasInput = quickAdd.input.trim().length > 0;
+
+  // Return focus to the entry input when the palette closes, so keyboard
+  // focus never stays on a removed category chip.
+  useEffect(() => {
+    if (!open) {
+      entryRef.current?.focus();
+    }
+  }, [open]);
 
   // Categories compatible with the parsed type, for the override chips.
   const chipCategories = quickAdd.categories.filter(
@@ -54,7 +64,7 @@ export function QuickAddPalette({ open, onOpenChange }: QuickAddPaletteProps) {
         </div>
 
         <div className="p-4 flex flex-col gap-3">
-          <Input data-novus-id="global-type-a-quick-add-entry"
+          <Input ref={entryRef} data-novus-id="global-type-a-quick-add-entry"
             autoFocus
             value={quickAdd.input}
             onChange={(e) => quickAdd.setInput(e.target.value)}
