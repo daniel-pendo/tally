@@ -23,8 +23,16 @@ export function monthRange(isoDay: string, offset: number): { from: string; to: 
   return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
 }
 
+// Compares the YYYY-MM prefix directly, the same predicate the transactions
+// list's month filter uses (tx.date.slice(0, 7)). Parsing the date first would
+// shift datetime-stamped values across month boundaries in non-UTC timezones,
+// making the dashboard totals disagree with the list filter.
 export function isInMonth(dateString: string, monthOf: Date): boolean {
-  return localIsoDate(parseCalendarDate(dateString)).slice(0, 7) === localIsoDate(monthOf).slice(0, 7);
+  // Missing or malformed dates never match, instead of silently comparing an
+  // empty/short prefix against the current month.
+  if (!dateString) return false;
+  const month = dateString.slice(0, 7);
+  return month.length === 7 && month === localIsoDate(monthOf).slice(0, 7);
 }
 
 function utcDay(value: string): number | null {
